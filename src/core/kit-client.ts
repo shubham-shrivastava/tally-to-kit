@@ -1,5 +1,5 @@
 /**
- * Typed Kit API v4 calls and the error classifier (build plan 1.5, 1.6, 3.5).
+ * Typed Kit API v4 calls and the error classifier.
  *
  * This module never touches tokens or the network itself. It is handed a
  * `KitCall` by the account Durable Object, which owns the token, the single
@@ -253,7 +253,7 @@ export class KitApi {
   }
 }
 
-/** Kit webhook events that tell us a mapping just broke (build plan 1.7). */
+/** Kit webhook events that tell us a mapping just broke. */
 export const KIT_WEBHOOK_EVENTS = [
   "tag.deleted",
   "custom_field.deleted",

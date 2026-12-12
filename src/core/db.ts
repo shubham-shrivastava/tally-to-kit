@@ -176,9 +176,6 @@ export async function finishRow(
     outcome?: string | null;
     kit_subscriber_id?: number | null;
     last_error_class?: string | null;
-    last_kit_status?: number | null;
-    mapping_version?: number | null;
-    email_hash?: string | null;
   },
 ): Promise<boolean> {
   const res = await db
@@ -188,11 +185,9 @@ export async function finishRow(
          attempts = COALESCE(?3, attempts),
          park_reason = ?4, outcome = COALESCE(?5, outcome),
          kit_subscriber_id = COALESCE(?6, kit_subscriber_id),
-         last_error_class = ?7, last_kit_status = ?8,
-         mapping_version = COALESCE(?9, mapping_version),
-         email_hash = COALESCE(?10, email_hash),
-         done_at = CASE WHEN ?1 = 'done' THEN ?11 ELSE done_at END
-       WHERE connection_id = ?12 AND submission_id = ?13 AND lease_id = ?14 AND content_version = ?15`,
+         last_error_class = ?7,
+         done_at = CASE WHEN ?1 = 'done' THEN ?8 ELSE done_at END
+       WHERE connection_id = ?9 AND submission_id = ?10 AND lease_id = ?11 AND content_version = ?12`,
     )
     .bind(
       set.status,
@@ -202,9 +197,6 @@ export async function finishRow(
       set.outcome ?? null,
       set.kit_subscriber_id ?? null,
       set.last_error_class ?? null,
-      set.last_kit_status ?? null,
-      set.mapping_version ?? null,
-      set.email_hash ?? null,
       set.at,
       row.connection_id,
       row.submission_id,
@@ -212,7 +204,7 @@ export async function finishRow(
       row.content_version,
     )
     .run();
-  const changed = (res.meta?.changes ?? 0) > 0;
+  const changed = res.meta.changes > 0;
   if (!changed)
     log("warn", "finish_skipped", {
       connection_id: row.connection_id,

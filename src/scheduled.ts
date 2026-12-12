@@ -1,66 +1,60 @@
 /**
- * Cron, every minute: the safety sweeper (build plan 3.4). It only catches
- * rows whose Durable Object alarm was lost; normal processing never waits
- * for it.
+ * Cron, every minute: the safety sweeper. Normal processing never waits for
+ * it; it catches rows whose Durable Object alarm was lost, re-checks lapsed
+ * plans, and deletes payloads that are no longer needed.
  */
-import type { Env } from "./env";
 import { log } from "./core/log";
 import { now } from "./core/runtime";
+import type { Env } from "./env";
 import { accountStub } from "./routes/kit-oauth";
 
-export const PURGE_DONE_AFTER_MS = 7 * 24 * 3600_000;
-export const PURGE_FAILED_AFTER_MS = 30 * 24 * 3600_000;
+const DAY_MS = 24 * 3600_000;
 
-export async function sweep(
-  env: Env,
-): Promise<{ nudged: number; rechecked: number; purged: number }> {
-  const t = now();
+export async function sweep(env: Env): Promise<void> {
+  await nudgeDueAccounts(env);
+  await recheckLapsedPlans(env);
+  await purgeOldData(env);
+}
+
+/** Rows that are due (or whose lease expired) but nobody is processing. */
+async function nudgeDueAccounts(env: Env): Promise<void> {
   const due = await env.DB.prepare(
     `SELECT DISTINCT account_id FROM inbox
      WHERE (status = 'pending' AND next_attempt_at <= ?1) OR (status = 'leased' AND lease_until < ?1)
      LIMIT 40`,
   )
-    .bind(t)
+    .bind(now())
     .all<{ account_id: number }>();
-  let nudged = 0;
-  for (const r of due.results ?? []) {
-    try {
-      await accountStub(env, r.account_id).enqueue(r.account_id);
-      nudged++;
-    } catch {
-      log("warn", "sweep_enqueue_failed", { account_id: r.account_id });
-    }
+  for (const { account_id } of due.results) {
+    await accountStub(env, account_id)
+      .enqueue(account_id)
+      .catch(() => log("warn", "sweep_enqueue_failed", { account_id }));
   }
+}
 
+async function recheckLapsedPlans(env: Env): Promise<void> {
   const lapsed = await env.DB.prepare(
     "SELECT id FROM accounts WHERE status = 'plan_lapsed' AND next_recheck_at <= ? LIMIT 5",
   )
-    .bind(t)
+    .bind(now())
     .all<{ id: number }>();
-  let rechecked = 0;
-  for (const a of lapsed.results ?? []) {
-    try {
-      await accountStub(env, a.id).recheckPlan();
-      rechecked++;
-    } catch {
-      log("warn", "recheck_failed", { account_id: a.id });
-    }
+  for (const { id } of lapsed.results) {
+    await accountStub(env, id)
+      .recheckPlan()
+      .catch(() => log("warn", "recheck_failed", { account_id: id }));
   }
+}
 
-  const purge = await env.DB.prepare(
+/** Payloads go 7 days after delivery (30 if never delivered); Kit event ids after 30 days. */
+async function purgeOldData(env: Env): Promise<void> {
+  const t = now();
+  await env.DB.prepare(
     `UPDATE inbox SET payload_enc = NULL
      WHERE payload_enc IS NOT NULL AND ((status = 'done' AND done_at < ?) OR (status = 'failed' AND received_at < ?))`,
   )
-    .bind(t - PURGE_DONE_AFTER_MS, t - PURGE_FAILED_AFTER_MS)
+    .bind(t - 7 * DAY_MS, t - 30 * DAY_MS)
     .run();
   await env.DB.prepare("DELETE FROM seen_kit_events WHERE received_at < ?")
-    .bind(t - 30 * 24 * 3600_000)
+    .bind(t - 30 * DAY_MS)
     .run();
-  const purged = purge.meta?.changes ?? 0;
-  if (nudged || rechecked || purged)
-    log("info", "sweep", {
-      count: nudged,
-      reason: `rechecked:${rechecked} purged:${purged}`,
-    });
-  return { nudged, rechecked, purged };
 }

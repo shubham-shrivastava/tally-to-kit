@@ -46,7 +46,6 @@ CREATE TABLE inbox (
   content_version   INTEGER NOT NULL DEFAULT 1,
   occurred_at       INTEGER NOT NULL,
   received_at       INTEGER NOT NULL,
-  email_hash        TEXT,
   payload_enc       TEXT,
   status            TEXT NOT NULL
                     CHECK (status IN ('pending', 'leased', 'done', 'parked', 'failed')),
@@ -59,8 +58,6 @@ CREATE TABLE inbox (
   lease_id          TEXT,
   kit_subscriber_id INTEGER,
   last_error_class  TEXT,
-  last_kit_status   INTEGER,
-  mapping_version   INTEGER,
   done_at           INTEGER,
   test_run_id       TEXT,
   PRIMARY KEY (connection_id, submission_id)

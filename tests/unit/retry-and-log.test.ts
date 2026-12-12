@@ -55,7 +55,7 @@ describe("429 backoff (no Retry-After from Kit)", () => {
   });
 });
 
-describe("status classifier (build plan 3.5)", () => {
+describe("status classifier", () => {
   it.each([
     [200, "ok"],
     [201, "ok"],

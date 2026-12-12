@@ -116,7 +116,7 @@ export async function processRow(
   const referrer = parsed.submission.formId
     ? `https://tally.so/r/${parsed.submission.formId}`
     : env.PUBLIC_URL;
-  await applyPlan(env, kit, accountId, row, plan, referrer, mapping.version);
+  await applyPlan(env, kit, accountId, row, plan, referrer);
 }
 
 /**
@@ -131,7 +131,6 @@ async function applyPlan(
   row: ClaimedRow,
   plan: WritePlan,
   referrer: string,
-  mappingVersion: number,
 ): Promise<void> {
   const db = env.DB;
   const hash = await emailHash(env.EMAIL_PEPPER, plan.email);
@@ -151,8 +150,8 @@ async function applyPlan(
       result.subscriberId,
     );
 
-  // Open decision D15: Kit's upsert cannot re-activate someone who
-  // unsubscribed. Default: record it and show it; it is not a failure.
+  // Kit's upsert cannot re-activate someone who unsubscribed: recorded and
+  // shown as subscriber_cancelled, not counted as a failure.
   const outcome =
     result.subscriberState === "cancelled"
       ? "subscriber_cancelled"
@@ -167,8 +166,6 @@ async function applyPlan(
       status: "done",
       outcome,
       kit_subscriber_id: result.subscriberId,
-      mapping_version: mappingVersion,
-      email_hash: hash,
       attempts: row.attempts + 1,
     },
     "done",
@@ -190,7 +187,7 @@ export async function handleRowError(
   e: KitError,
 ): Promise<"batch" | "account" | null> {
   const attempts = row.attempts + 1;
-  const error = { last_error_class: e.cls, last_kit_status: e.status };
+  const error = { last_error_class: e.cls };
   log("warn", "row_error", {
     account_id: accountId,
     connection_id: row.connection_id,

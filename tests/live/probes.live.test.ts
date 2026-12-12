@@ -1,5 +1,5 @@
 /**
- * Probes for Kit behaviour the docs leave open (build plan section 4.3). Each
+ * Probes for Kit behaviour the docs leave open. Each
  * prints what Kit really did so the matching fixture can be recorded; the code
  * already handles every documented outcome. They create subscribers in the
  * observer's account, so each run uses fresh plus addresses.

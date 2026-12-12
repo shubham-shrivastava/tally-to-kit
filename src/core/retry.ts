@@ -1,5 +1,5 @@
 /**
- * Retry and park rules (build plan 3.5).
+ * Retry and park rules.
  */
 import { random } from "./runtime";
 

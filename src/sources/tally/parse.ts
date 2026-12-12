@@ -87,8 +87,7 @@ export function parseTally(rawBody: Uint8Array): ParseResult {
 /**
  * Content hash input: only the answers (field keys and values), never the
  * eventId, envelope createdAt or the tokenised PDF and preview URLs, so a
- * retry of the same submission hashes the same and only a real edit differs
- * (build plan 2.4).
+ * retry of the same submission hashes the same and only a real edit differs.
  */
 export function canonicalContent(sub: NormalizedSubmission): string {
   const pairs = sub.fields

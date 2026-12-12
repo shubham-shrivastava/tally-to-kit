@@ -222,7 +222,7 @@ describe("F18: two sweeps and a first attempt race for one row", () => {
   });
 });
 
-describe("open decision D15: a person who unsubscribed submits again", () => {
+describe("a person who unsubscribed submits again", () => {
   it("is recorded as subscriber_cancelled and done, not failed", async () => {
     const { fake, conn, accountId } = await setupMapped();
     await deliver(

@@ -1,5 +1,5 @@
 /**
- * Public, aggregate-only health (build plan 3.9) and the privacy page.
+ * Public, aggregate-only health and the privacy page.
  * Never returns ids, emails or anything about one submission.
  */
 import { now } from "../core/runtime";
