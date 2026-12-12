@@ -6,17 +6,16 @@
 import { describe } from "vitest";
 
 export const live = {
-  /** Staging Worker origin, e.g. https://tally-to-kit-staging.<subdomain>.workers.dev */
-  stagingUrl: process.env.STAGING_URL ?? "",
-  ciRunToken: process.env.CI_RUN_TOKEN ?? "",
+  /** The deployed Worker, e.g. https://tally-to-kit.<subdomain>.workers.dev */
+  appUrl: process.env.T2K_URL ?? "",
   /** A separate Kit V4 API key, so a bug in our Kit client cannot make its own test pass. */
   kitObserverKey: process.env.KIT_OBSERVER_API_KEY ?? "",
-  /** The staging connection used by the smoke test, and its signing secret. */
+  /** The connected Tally form used by the smoke test, and its signing secret. */
   connectionId: process.env.T2K_CONNECTION_ID ?? "",
   connectionSecret: process.env.T2K_CONNECTION_SECRET ?? "",
   /** Real mailbox for plus-addressed test subscribers, e.g. me@example.com -> me+t2k-<run>@example.com */
   testEmail: process.env.T2K_TEST_EMAIL ?? "",
-  /** Name of a Kit tag the staging mapping always adds. */
+  /** Name of a Kit tag that form's mapping always adds. */
   expectTagName: process.env.T2K_EXPECT_TAG ?? "",
   /** Public Tally form URL for the end-to-end run, e.g. https://tally.so/r/<formId> */
   tallyFormUrl: process.env.TALLY_FORM_URL ?? "",
@@ -25,8 +24,7 @@ export const live = {
 };
 
 export const hasSmokeEnv = Boolean(
-  live.stagingUrl &&
-  live.ciRunToken &&
+  live.appUrl &&
   live.kitObserverKey &&
   live.connectionId &&
   live.connectionSecret &&
@@ -81,31 +79,30 @@ export async function pollUntil<T>(
   }
 }
 
-/** The staging test hook: the inbox row for this run, once it is settled. */
-export async function waitForRun(
-  runId: string,
+/** Polls Kit (with the observer key) until a subscriber with this email exists. */
+export async function waitForSubscriber(
+  email: string,
   timeoutMs: number,
-): Promise<{
-  status: string;
-  kit_subscriber_id: number;
-  received_at: number;
-  done_at: number;
-}> {
+): Promise<{ id: number; email_address: string; first_name: string | null }> {
   return pollUntil(async () => {
-    const res = await fetch(`${live.stagingUrl}/api/test/runs/${runId}`, {
-      headers: { Authorization: `Bearer ${live.ciRunToken}` },
-    });
-    if (res.status !== 200) return null;
-    const row = (await res.json()) as {
-      status: string;
-      kit_subscriber_id: number;
-      received_at: number;
-      done_at: number;
-    };
-    return row.status === "done" ||
-      row.status === "parked" ||
-      row.status === "failed"
-      ? row
-      : null;
+    const res = await kit<{
+      subscribers: Array<{
+        id: number;
+        email_address: string;
+        first_name: string | null;
+      }>;
+    }>("GET", `/v4/subscribers?email_address=${encodeURIComponent(email)}`);
+    return res.body?.subscribers?.[0] ?? null;
   }, timeoutMs);
+}
+
+/** Polls until the subscriber carries the tag. Kit does not document how fast the tag list updates. */
+export async function waitForTag(subscriberId: number, tagName: string) {
+  await pollUntil(async () => {
+    const tags = await kit<{ tags: Array<{ name: string }> }>(
+      "GET",
+      `/v4/subscribers/${subscriberId}/tags`,
+    );
+    return tags.body.tags.some((t) => t.name === tagName) ? true : null;
+  }, 6 * 60_000);
 }

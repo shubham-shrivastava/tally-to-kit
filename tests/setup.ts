@@ -1,8 +1,8 @@
 import { applyD1Migrations } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
-import { testControls } from "../src/core/runtime";
 import { http, HttpResponse } from "msw";
+import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
+import { queue } from "./helpers/app";
 import { network } from "./helpers/network";
 
 beforeAll(async () => {
@@ -12,27 +12,18 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  // Tests drive Durable Object alarms by hand with runDurableObjectAlarm().
-  testControls.reset();
-  testControls.setManualAlarms(true);
-  // Safety net: no test may reach the real network. Handlers added in a test
-  // are prepended, so they take precedence over this catch-all.
+  queue.sent = [];
+  queue.failures = 0;
+  // No test may reach the real network. Handlers added in a test are
+  // prepended, so they take precedence over this catch-all.
   network.use(
     http.all("*", ({ request }) => {
-      console.error(
-        `unmocked outbound request: ${request.method} ${new URL(request.url).origin}`,
-      );
-      return HttpResponse.json(
-        { errors: ["unmocked request in test"] },
-        { status: 599 },
-      );
+      console.error(`unmocked request: ${request.method} ${request.url}`);
+      return HttpResponse.json({ errors: ["unmocked"] }, { status: 599 });
     }),
   );
 });
 
-afterEach(() => {
-  network.resetHandlers();
-  testControls.reset();
-});
+afterEach(() => network.resetHandlers());
 
 afterAll(() => network.disable());

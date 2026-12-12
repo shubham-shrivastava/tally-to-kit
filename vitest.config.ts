@@ -6,35 +6,26 @@ import { defineConfig } from "vitest/config";
 // local .dev.vars can never make a test pass on one machine and fail in CI.
 export default defineConfig({
   plugins: [
-    cloudflareTest(async () => {
-      const migrations = await readD1Migrations(
-        path.join(import.meta.dirname, "migrations"),
-      );
-      return {
-        main: "./src/index.ts",
-        miniflare: {
-          compatibilityDate: "2026-12-01",
-          d1Databases: ["DB"],
-          durableObjects: {
-            ACCOUNT_DO: { className: "AccountDO", useSQLite: true },
-          },
-          bindings: {
-            TEST_MIGRATIONS: migrations,
-            PUBLIC_URL: "https://t2k.test",
-            KIT_API_BASE: "https://api.kit.com",
-            KIT_TIMEOUT_MS: "300",
-            TEST_HOOKS: "1",
-            CI_RUN_TOKEN: "synthetic-ci-token",
-            KIT_CLIENT_ID: "synthetic-client-id",
-            KIT_CLIENT_SECRET: "synthetic-client-secret",
-            // 32 bytes of 0x01 / 0x02, base64. Synthetic test keys, never used anywhere real.
-            TOKEN_KEK: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
-            SESSION_SECRET: "synthetic-session-secret",
-            EMAIL_PEPPER: "synthetic-email-pepper",
-          },
+    cloudflareTest(async () => ({
+      main: "./src/index.ts",
+      miniflare: {
+        compatibilityDate: "2026-12-01",
+        d1Databases: ["DB"],
+        durableObjects: {
+          KIT_TOKENS: { className: "KitTokens", useSQLite: true },
         },
-      };
-    }),
+        bindings: {
+          TEST_MIGRATIONS: await readD1Migrations(
+            path.join(import.meta.dirname, "migrations"),
+          ),
+          KIT_CLIENT_ID: "synthetic-client-id",
+          KIT_CLIENT_SECRET: "synthetic-client-secret",
+          // 32 bytes of 0x01, base64. A synthetic test key, never used anywhere real.
+          TOKEN_KEK: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          SESSION_SECRET: "synthetic-session-secret",
+        },
+      },
+    })),
   ],
   test: {
     include: ["tests/**/*.test.ts"],

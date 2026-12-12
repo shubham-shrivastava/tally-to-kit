@@ -3,4 +3,3 @@ dist/
 .wrangler/
 package-lock.json
 tests/fixtures/
-scripts/tally-help-example.json

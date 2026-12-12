@@ -1,20 +1,14 @@
 // Tally to Kit: Cloudflare Worker configuration.
-// Secrets are never in this file. Set them with `wrangler secret put <NAME>`:
-//   KIT_CLIENT_ID, KIT_CLIENT_SECRET, TOKEN_KEK, SESSION_SECRET, EMAIL_PEPPER
-//   (staging also: CI_RUN_TOKEN)
+// Secrets are set with `wrangler secret put <NAME>`, never in this file:
+//   KIT_CLIENT_ID, KIT_CLIENT_SECRET, TOKEN_KEK, SESSION_SECRET
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "tally-to-kit",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
   "observability": { "enabled": true },
-  "vars": {
-    // Replace <subdomain> with your workers.dev subdomain before the first deploy.
-    "PUBLIC_URL": "https://tally-to-kit.<subdomain>.workers.dev",
-    "KIT_API_BASE": "https://api.kit.com",
-    "KIT_TIMEOUT_MS": "15000",
-    "TEST_HOOKS": "0",
-  },
+  // The settings and privacy pages.
+  "assets": { "directory": "public" },
   "d1_databases": [
     {
       "binding": "DB",
@@ -25,31 +19,26 @@
     },
   ],
   "durable_objects": {
-    "bindings": [{ "name": "ACCOUNT_DO", "class_name": "AccountDO" }],
+    "bindings": [{ "name": "KIT_TOKENS", "class_name": "KitTokens" }],
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AccountDO"] }],
-  "triggers": { "crons": ["* * * * *"] },
-  "env": {
-    "staging": {
-      "name": "tally-to-kit-staging",
-      "vars": {
-        "PUBLIC_URL": "https://tally-to-kit-staging.<subdomain>.workers.dev",
-        "KIT_API_BASE": "https://api.kit.com",
-        "KIT_TIMEOUT_MS": "15000",
-        "TEST_HOOKS": "1",
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["KitTokens"] }],
+  "queues": {
+    "producers": [{ "binding": "QUEUE", "queue": "tally-to-kit" }],
+    "consumers": [
+      {
+        "queue": "tally-to-kit",
+        // At most ~13 Kit, D1 and token calls per submission; the Free plan allows 50 per run.
+        "max_batch_size": 3,
+        // One batch at a time, so a 429 from Kit pauses everything.
+        "max_concurrency": 1,
+        // With the delays in src/deliver.ts: about 12 hours of retries.
+        "max_retries": 10,
+        "retry_delay": 60,
+        "dead_letter_queue": "tally-to-kit-failed",
       },
-      "d1_databases": [
-        {
-          "binding": "DB",
-          "database_name": "tally-to-kit-staging",
-          "database_id": "00000000-0000-0000-0000-000000000001",
-          "migrations_dir": "migrations",
-        },
-      ],
-      "durable_objects": {
-        "bindings": [{ "name": "ACCOUNT_DO", "class_name": "AccountDO" }],
-      },
-      "triggers": { "crons": ["* * * * *"] },
-    },
+      { "queue": "tally-to-kit-failed" },
+    ],
   },
+  // Daily clean-up of old submissions.
+  "triggers": { "crons": ["0 3 * * *"] },
 }

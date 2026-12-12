@@ -1,21 +1,42 @@
 /**
  * Drives the real Worker the way Kit, Tally and a creator would: through its
- * HTTP routes, D1, the account Durable Object's alarm, and the fake Kit.
+ * HTTP routes, D1, the token Durable Object, the queue consumer and the fake
+ * Kit. The queue is a recorder, so each test decides when the consumer runs
+ * and can read every ack and retry it made.
  */
-import { runDurableObjectAlarm } from "cloudflare:test";
-import { env, exports } from "cloudflare:workers";
+import { createExecutionContext } from "cloudflare:test";
+import { env } from "cloudflare:workers";
 import { expect } from "vitest";
-import tallyFixture from "../fixtures/tally/form-response-all-types.json";
-import { now } from "../../src/core/runtime";
+import worker from "../../src/index";
+import type { Env, Job } from "../../src/env";
 import { FakeKit } from "./fake-kit";
 import { network } from "./network";
+import { K, OPT, tallySign } from "./payloads";
 
 export const ORIGIN = "https://t2k.test";
 
+/** The queue binding: records what the Worker sends; can be told to fail. */
+export const queue = {
+  sent: [] as Job[],
+  failures: 0,
+  async send(body: Job) {
+    if (this.failures > 0) {
+      this.failures--;
+      throw new Error("queue unavailable");
+    }
+    this.sent.push(body);
+  },
+  async sendBatch(messages: Iterable<{ body: Job }>) {
+    for (const m of messages) await this.send(m.body);
+  },
+};
+
+export const testEnv = { ...env, QUEUE: queue } as unknown as Env;
+
 export function newFakeKit(
-  opts: Partial<ConstructorParameters<typeof FakeKit>[0]> = {},
+  opts: ConstructorParameters<typeof FakeKit>[0] = {},
 ): FakeKit {
-  const fake = new FakeKit({ now, ...opts });
+  const fake = new FakeKit(opts);
   network.use(...fake.handlers());
   return fake;
 }
@@ -23,27 +44,31 @@ export function newFakeKit(
 export async function call(
   path: string,
   init: RequestInit & { cookie?: string } = {},
+  workerEnv: Env = testEnv,
 ): Promise<Response> {
   const headers = new Headers(init.headers);
   if (init.cookie) headers.set("Cookie", init.cookie);
   if (init.method && init.method !== "GET" && !headers.has("Origin"))
     headers.set("Origin", ORIGIN);
-  return exports.default.fetch(
-    new Request(`${ORIGIN}${path}`, { ...init, headers, redirect: "manual" }),
-  );
+  const request = new Request(`${ORIGIN}${path}`, {
+    ...init,
+    headers,
+    redirect: "manual",
+  });
+  return worker.fetch(request, workerEnv, createExecutionContext());
 }
 
-function cookiesFrom(res: Response): Record<string, string> {
+export function cookiesFrom(res: Response): Record<string, string> {
   const out: Record<string, string> = {};
   for (const c of res.headers.getSetCookie()) {
-    const [pair] = c.split(";");
-    const [k, ...v] = pair!.split("=");
-    out[k!.trim()] = v.join("=");
+    const [pair = ""] = c.split(";");
+    const [name = "", ...value] = pair.split("=");
+    out[name.trim()] = value.join("=");
   }
   return out;
 }
 
-/** Full install through Kit's flow: /kit/install -> authorize -> /kit/callback. Returns the session cookie. */
+/** Full install through Kit's flow: /kit/install -> authorize -> /kit/callback. */
 export async function install(
   fake: FakeKit,
   kitRedirect = "https://app.kit.com/apps/123?success=true",
@@ -52,246 +77,169 @@ export async function install(
     `/kit/install?redirect=${encodeURIComponent(kitRedirect)}`,
   );
   expect(start.status).toBe(302);
-  const authorize = new URL(start.headers.get("Location")!);
-  const state = authorize.searchParams.get("state")!;
-  const oauthCookie = cookiesFrom(start).t2k_oauth!;
-  const code = fake.issueCode();
+  const state = new URL(start.headers.get("Location")!).searchParams.get(
+    "state",
+  );
+  const oauth = cookiesFrom(start).oauth;
   const cb = await call(
-    `/kit/callback?code=${code}&state=${encodeURIComponent(state)}`,
-    { cookie: `t2k_oauth=${oauthCookie}` },
+    `/kit/callback?code=${fake.issueCode()}&state=${state}`,
+    { cookie: `oauth=${oauth}` },
   );
   expect(cb.status).toBe(302);
-  const session = cookiesFrom(cb).t2k_session;
+  const session = cookiesFrom(cb).session;
   expect(session).toBeTruthy();
   return {
-    cookie: `t2k_session=${session}`,
+    cookie: `session=${session}`,
     location: cb.headers.get("Location")!,
   };
 }
 
-export async function createConnection(
-  cookie: string,
-  name = "Signup form",
-): Promise<{ id: string; secret: string; url: string }> {
+const json = (body: unknown, cookie: string) => ({
+  cookie,
+  body: JSON.stringify(body),
+  headers: { "Content-Type": "application/json" },
+});
+
+export async function createConnection(cookie: string) {
   const res = await call("/api/connections", {
     method: "POST",
-    cookie,
-    body: JSON.stringify({ name }),
-    headers: { "Content-Type": "application/json" },
+    ...json({ name: "Signup form" }, cookie),
   });
   expect(res.status).toBe(201);
-  const j = (await res.json()) as {
-    id: string;
-    signing_secret: string;
-    webhook_url: string;
-  };
-  return { id: j.id, secret: j.signing_secret, url: j.webhook_url };
+  const body = await res.json<{ id: string; signing_secret: string }>();
+  return { id: body.id, secret: body.signing_secret };
 }
 
-export async function saveMapping(
-  cookie: string,
-  connectionId: string,
-  mapping: Record<string, unknown>,
-): Promise<Response> {
-  return call(`/api/connections/${connectionId}/mapping`, {
+export function saveMapping(cookie: string, id: string, mapping: unknown) {
+  return call(`/api/connections/${id}/mapping`, {
     method: "PUT",
-    cookie,
-    body: JSON.stringify(mapping),
-    headers: { "Content-Type": "application/json" },
+    ...json(mapping, cookie),
   });
 }
 
-/** Tally signing, implemented here with WebCrypto, independently of the app's verifier. */
-export async function tallySign(secret: string, raw: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const sig = new Uint8Array(
-    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)),
-  );
-  return btoa(String.fromCharCode(...sig));
-}
-
+/** POSTs a Tally delivery; `secret: null` sends no signature. */
 export async function deliver(
   connectionId: string,
   secret: string | null,
   raw: string,
-  extraHeaders: Record<string, string> = {},
+  workerEnv: Env = testEnv,
 ): Promise<Response> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
-    "User-Agent": "Tally Webhooks",
-    ...extraHeaders,
   };
   if (secret) headers["Tally-Signature"] = await tallySign(secret, raw);
-  return call(`/hooks/tally/${connectionId}`, {
-    method: "POST",
-    body: raw,
-    headers,
-  });
+  return call(
+    `/hooks/tally/${connectionId}`,
+    { method: "POST", body: raw, headers },
+    workerEnv,
+  );
 }
 
-// ----------------------------------------------------------------- payloads
+// ----------------------------------------------------------------- the queue
 
-type TallyBody = typeof tallyFixture.body;
-
-/** Keys from the documented example payload. */
-export const K = {
-  email: "question_w4Q4Xn",
-  text: "question_3EKz4n",
-  number: "question_nr5yNw",
-  phone: "question_3jZaa3",
-  multipleChoice: "question_3qL4Gm",
-  checkboxes: "question_wQ1K7w",
-  dropdown: "question_n9BqQm",
-  multiSelect: "question_meMqem",
-  hidden: "question_mVGEg3_8b5711e3-f6a2-4e25-9e68-5d730598c681",
-  rating: "question_m6L8kw",
-  fileUpload: "question_nW2ONw",
-} as const;
-
-export const OPT = {
-  swimming: "cb33303b-4e9d-4bb3-8b51-f16acbf573fe",
-  skiing: "b42d4e8c-bdb6-4c82-b749-906706c251ff",
-  soccer: "9bbb6bd7-1e3b-4e48-b4b9-a221d5aad87e",
-  golf: "f75280b0-4311-42dd-8542-e76b54b2ad15",
-  surf: "00a9c1c2-ff96-43d1-8d68-2e109f689680",
-  hard: "6010d529-62a5-484d-bb03-dcbcbfc76f0b",
-  inProgress: "e7bfbbc6-c2e6-4821-8670-72ed1cb31cd5",
-} as const;
-
-export interface SubmissionOpts {
-  submissionId?: string;
-  email?: string | null;
-  text?: string;
-  number?: number;
-  createdAt?: string;
-  eventId?: string;
-  checkboxes?: string[];
-  hidden?: string;
-  /** Extra mutation of the body. */
-  edit?: (b: TallyBody) => void;
+export interface Run {
+  /** Ids (m0, m1, ...) of the messages the consumer acked, one by one or all at once. */
+  acked: string[];
+  /** Messages the consumer asked to see again, with the delay it asked for. */
+  retried: Array<{ job: Job; delaySeconds: number | undefined }>;
 }
 
-let counter = 0;
-export function submission(opts: SubmissionOpts = {}): string {
-  const b = structuredClone(tallyFixture.body);
-  b.eventId = opts.eventId ?? crypto.randomUUID();
-  b.data.submissionId = b.data.responseId =
-    opts.submissionId ?? `sub${++counter}x${Math.floor(Math.random() * 1e6)}`;
-  if (opts.createdAt) b.data.createdAt = opts.createdAt;
-  for (const f of b.data.fields as Array<{ key: string; value: unknown }>) {
-    if (f.key === K.email)
-      f.value = opts.email === undefined ? "alice@example.com" : opts.email;
-    if (f.key === K.text && opts.text !== undefined) f.value = opts.text;
-    if (f.key === K.number && opts.number !== undefined) f.value = opts.number;
-    if (f.key === K.checkboxes && opts.checkboxes) f.value = opts.checkboxes;
-    if (f.key === K.hidden && opts.hidden !== undefined) f.value = opts.hidden;
-  }
-  opts.edit?.(b);
-  return JSON.stringify(b);
-}
-
-// ----------------------------------------------------------------- processing
-
-export function stub(accountId: number) {
-  return env.ACCOUNT_DO.get(env.ACCOUNT_DO.idFromName(String(accountId)));
-}
+type Outcome = { retry: boolean; delaySeconds?: number };
 
 /**
- * Runs the account's alarm until nothing is due right now (or it stops making
- * progress, e.g. while paused by a 429). Time does not move unless the test
- * moves it.
+ * Runs the queue consumer once on `jobs`, as delivery number `attempts`.
+ * The batch follows Cloudflare's rules: the first ack() or retry() on a
+ * message wins and beats ackAll()/retryAll(); a message with no call is acked.
+ * (The test library's own batch does not record retry delays.)
  */
-export async function drain(
-  accountId: number,
-  maxRounds = 30,
-): Promise<number> {
-  let rounds = 0;
-  let last = "";
-  for (; rounds < maxRounds; rounds++) {
-    const snap = await snapshot(accountId);
-    if (snap === last) break;
-    last = snap;
-    const ran = await runDurableObjectAlarm(stub(accountId));
-    if (!ran) break;
+export async function runQueue(
+  jobs: Job[],
+  attempts = 1,
+  queueName = "tally-to-kit",
+): Promise<Run> {
+  const own = new Map<string, Outcome>();
+  let all: Outcome | undefined;
+  const messages = jobs.map((body, i) => {
+    const id = `m${i}`;
+    const set = (o: Outcome) => own.has(id) || own.set(id, o);
+    return {
+      id,
+      timestamp: new Date(),
+      attempts,
+      body,
+      ack: () => set({ retry: false }),
+      retry: (o?: QueueRetryOptions) => set({ retry: true, ...o }),
+    };
+  });
+  const batch = {
+    queue: queueName,
+    messages,
+    ackAll: () => (all ??= { retry: false }),
+    retryAll: (o?: QueueRetryOptions) => (all ??= { retry: true, ...o }),
+  };
+  await worker.queue(batch as unknown as MessageBatch<Job>, testEnv);
+  const outcome = (id: string) => own.get(id) ?? all ?? { retry: false };
+  return {
+    acked: messages.filter((m) => !outcome(m.id).retry).map((m) => m.id),
+    retried: messages
+      .filter((m) => outcome(m.id).retry)
+      .map((m) => ({ job: m.body, delaySeconds: outcome(m.id).delaySeconds })),
+  };
+}
+
+/** Runs the consumer on everything the Worker queued so far. */
+export function drain(): Promise<Run> {
+  return runQueue(queue.sent.splice(0));
+}
+
+/** Like Cloudflare Queues: keeps redelivering retried messages, up to `maxRetries`. */
+export async function drainWithRetries(maxRetries = 10): Promise<Run[]> {
+  const runs = [await drain()];
+  for (let attempt = 2; attempt <= maxRetries + 1; attempt++) {
+    const retried = runs.at(-1)!.retried.map((r) => r.job);
+    if (!retried.length) break;
+    runs.push(await runQueue(retried, attempt));
   }
-  return rounds;
+  return runs;
 }
 
-async function snapshot(accountId: number): Promise<string> {
-  const r = await env.DB.prepare(
-    "SELECT connection_id, submission_id, status, attempts, next_attempt_at FROM inbox WHERE account_id = ? ORDER BY 1, 2",
-  )
-    .bind(accountId)
-    .all();
-  return JSON.stringify(r.results);
-}
+// ----------------------------------------------------------------- reading state
 
-export interface InboxRow {
+export interface SubmissionRow {
   status: string;
-  park_reason: string | null;
-  outcome: string | null;
-  attempts: number;
-  next_attempt_at: number;
-  kit_subscriber_id: number | null;
-  content_version: number;
-  last_error_class: string | null;
+  reason: string | null;
+  payload_enc: string | null;
 }
 
-export async function row(
-  connectionId: string,
-  submissionId: string,
-): Promise<InboxRow | null> {
+export function row(connectionId: string, submissionId: string) {
   return env.DB.prepare(
-    "SELECT * FROM inbox WHERE connection_id = ? AND submission_id = ?",
+    "SELECT * FROM submissions WHERE connection_id = ? AND submission_id = ?",
   )
     .bind(connectionId, submissionId)
-    .first<InboxRow>();
+    .first<SubmissionRow>();
 }
 
-export async function rows(accountId: number): Promise<InboxRow[]> {
-  return (
-    (
-      await env.DB.prepare(
-        "SELECT * FROM inbox WHERE account_id = ? ORDER BY received_at",
-      )
-        .bind(accountId)
-        .all<InboxRow>()
-    ).results ?? []
-  );
+export async function rows(connectionId: string): Promise<SubmissionRow[]> {
+  const res = await env.DB.prepare(
+    "SELECT * FROM submissions WHERE connection_id = ? ORDER BY received_at, submission_id",
+  )
+    .bind(connectionId)
+    .all<SubmissionRow>();
+  return res.results;
 }
 
-export async function accountStatus(accountId: number): Promise<string | null> {
-  return (
-    (
-      await env.DB.prepare("SELECT status FROM accounts WHERE id = ?")
-        .bind(accountId)
-        .first<{ status: string }>()
-    )?.status ?? null
-  );
+export async function accountStatus(accountId: number) {
+  const res = await env.DB.prepare("SELECT status FROM accounts WHERE id = ?")
+    .bind(accountId)
+    .first<{ status: string }>();
+  return res?.status ?? null;
 }
 
-/** A ready account: installed, one connection, a mapping covering every Kit target. */
-export async function setupMapped(
-  opts: {
-    fake?: FakeKit;
-    mapping?: (ids: Seeds) => Record<string, unknown>;
-  } = {},
-) {
-  const fake = opts.fake ?? newFakeKit();
-  const seeds = seed(fake);
-  const { cookie } = await install(fake);
-  const conn = await createConnection(cookie);
-  const mapping = opts.mapping ? opts.mapping(seeds) : defaultMapping(seeds);
-  const res = await saveMapping(cookie, conn.id, mapping);
-  expect(res.status, await res.clone().text()).toBe(200);
-  return { fake, cookie, conn, seeds, accountId: fake.accountId };
+export function tokens(accountId: number) {
+  return env.KIT_TOKENS.get(env.KIT_TOKENS.idFromName(String(accountId)));
 }
+
+// ----------------------------------------------------------------- a ready account
 
 export interface Seeds {
   tagSwimming: number;
@@ -316,7 +264,7 @@ export function seed(fake: FakeKit): Seeds {
   };
 }
 
-export function defaultMapping(s: Seeds): Record<string, unknown> {
+export function defaultMapping(s: Seeds) {
   return {
     emailFieldKey: K.email,
     firstNameFieldKey: K.text,
@@ -337,4 +285,18 @@ export function defaultMapping(s: Seeds): Record<string, unknown> {
     formId: s.form,
     consentFieldKey: null,
   };
+}
+
+/** Installed, one Tally form connected, a mapping that uses every Kit target. */
+export async function setupMapped(
+  opts: { fake?: FakeKit; mapping?: (s: Seeds) => unknown } = {},
+) {
+  const fake = opts.fake ?? newFakeKit();
+  const seeds = seed(fake);
+  const { cookie } = await install(fake);
+  const conn = await createConnection(cookie);
+  const mapping = (opts.mapping ?? defaultMapping)(seeds);
+  const res = await saveMapping(cookie, conn.id, mapping);
+  expect(res.status, await res.clone().text()).toBe(200);
+  return { fake, cookie, conn, seeds, accountId: fake.accountId };
 }

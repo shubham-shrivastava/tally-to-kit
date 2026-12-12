@@ -6,7 +6,6 @@
  * test is what stops that.
  */
 import { describe, expect, it } from "vitest";
-import { now } from "../../src/core/runtime";
 import { FakeKit } from "../helpers/fake-kit";
 
 const fixtures = import.meta.glob<{
@@ -49,7 +48,7 @@ function shapeDiff(expected: unknown, actual: unknown, path = "$"): string[] {
 }
 
 async function seededFake() {
-  const fake = new FakeKit({ now });
+  const fake = new FakeKit();
   const code = fake.issueCode();
   const tokRes = await fake.handle(
     new Request("https://api.kit.com/v4/oauth/token", {
@@ -130,18 +129,6 @@ describe("fake Kit matches the documented response shapes", () => {
           first_name: "Alice",
           fields: { last_name: "Lamarr" },
         }),
-      "tag-subscriber-201.json": () =>
-        call(
-          "POST",
-          `/v4/tags/${fake.addTag("fresh")}/subscribers/${subId}`,
-          {},
-        ),
-      "tag-subscriber-200.json": async () => {
-        await call("POST", `/v4/tags/${tag}/subscribers/${subId}`, {});
-        return call("POST", `/v4/tags/${tag}/subscribers/${subId}`, {});
-      },
-      "tag-subscriber-404.json": () =>
-        call("POST", `/v4/tags/99999/subscribers/${subId}`, {}),
       "bulk-tag-failures-200.json": () =>
         call("POST", "/v4/bulk/tags/subscribers", {
           taggings: [
@@ -165,11 +152,6 @@ describe("fake Kit matches the documented response shapes", () => {
       "list-sequences.json": () => call("GET", "/v4/sequences?per_page=1000"),
       "list-forms.json": () => call("GET", "/v4/forms?per_page=1000"),
       "account.json": () => call("GET", "/v4/account"),
-      "webhook-endpoint-create.json": () =>
-        call("POST", "/v4/webhook_endpoints", {
-          url: "https://example.com/kit/webhooks",
-          events: ["tag.deleted"],
-        }),
       "oauth-token-authorization-code.json": async () => {
         const code = fake.issueCode();
         const r = await fake.handle(
@@ -203,7 +185,7 @@ describe("fake Kit matches the documented response shapes", () => {
       },
     };
     const withRequest = Object.entries(fixtures).filter(([, f]) => f.request);
-    expect(withRequest.length).toBeGreaterThan(15);
+    expect(withRequest.length).toBeGreaterThan(12);
     for (const [file, fx] of withRequest) {
       const name = file.split("/").pop()!;
       const check = checks[name];

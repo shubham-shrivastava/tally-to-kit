@@ -1,11 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  emailHash,
-  open,
-  randomToken,
-  safeEqual,
-  seal,
-} from "../../src/core/crypto";
+import { open, seal } from "../../src/crypto";
 
 const KEY = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 const OTHER_KEY = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=";
@@ -34,29 +28,5 @@ describe("AES-GCM seal and open", () => {
     const bytes = Uint8Array.fromBase64(ciphertext!);
     bytes[0]! ^= 1;
     await expect(open(KEY, `${iv}.${bytes.toBase64()}`, "a")).rejects.toThrow();
-  });
-});
-
-describe("helpers", () => {
-  it("random tokens are 128-bit hex and distinct", () => {
-    expect(randomToken()).toMatch(/^[0-9a-f]{32}$/);
-    expect(new Set(Array.from({ length: 200 }, () => randomToken())).size).toBe(
-      200,
-    );
-  });
-
-  it("safeEqual", () => {
-    expect(safeEqual("abc", "abc")).toBe(true);
-    expect(safeEqual("abc", "abd")).toBe(false);
-    expect(safeEqual("abc", "abcd")).toBe(false);
-  });
-
-  it("email hash ignores case and surrounding space, and depends on the pepper", async () => {
-    expect(await emailHash("p", " Alice@Example.com ")).toBe(
-      await emailHash("p", "alice@example.com"),
-    );
-    expect(await emailHash("p", "alice@example.com")).not.toBe(
-      await emailHash("q", "alice@example.com"),
-    );
   });
 });

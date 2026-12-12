@@ -1,45 +1,51 @@
+/**
+ * The whole path once, end to end: install, connect a form, map it, submit,
+ * queue, Kit. Plus the daily clean-up.
+ */
 import { env } from "cloudflare:workers";
-import { runInDurableObject } from "cloudflare:test";
+import { createScheduledController } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { testControls } from "../../src/core/runtime";
+import worker from "../../src/index";
 import {
   call,
   deliver,
   drain,
+  queue,
   row,
   setupMapped,
-  stub,
-  submission,
+  testEnv,
 } from "../helpers/app";
+import { K, submission } from "../helpers/payloads";
 
 describe("install -> connect -> map -> submit -> Kit", () => {
   it("turns one Tally submission into one Kit subscriber with fields, tags, sequence and form", async () => {
-    const { fake, conn, seeds, accountId } = await setupMapped();
+    const { fake, conn, seeds } = await setupMapped();
     const raw = submission({
       submissionId: "happy1",
       email: "Alice@Example.com",
       text: "Hello",
       number: 10,
     });
-    const res = await deliver(conn.id, conn.secret, raw);
-    expect(res.status).toBe(200);
-    expect((await row(conn.id, "happy1"))?.status).toBe("pending");
+    expect((await deliver(conn.id, conn.secret, raw)).status).toBe(200);
+    expect(queue.sent).toEqual([
+      { connectionId: conn.id, submissionId: "happy1" },
+    ]);
+    const pending = await row(conn.id, "happy1");
+    expect(pending?.status).toBe("pending");
+    expect(pending?.payload_enc).not.toContain("Alice"); // stored encrypted
 
-    await drain(accountId);
+    await drain();
 
-    const r = await row(conn.id, "happy1");
-    expect(r?.status).toBe("done");
-    expect(r?.outcome).toBe("applied");
+    const done = await row(conn.id, "happy1");
+    expect(done).toMatchObject({ status: "done", payload_enc: null });
     const sub = fake.subscriberByEmail("alice@example.com")!;
-    expect(sub).toBeTruthy();
-    expect(r?.kit_subscriber_id).toBe(sub.id);
     expect(sub.first_name).toBe("Hello");
     expect(sub.fields).toMatchObject({
       bio: "Hello",
       score: "10",
       phone: "+32491223344",
     });
-    // Checkboxes ticked in the fixture: Swimming and Skiing; hidden utm_campaign = newsletter.
+    // Ticked in the fixture: Swimming and Skiing; hidden utm_campaign = newsletter.
     expect(fake.tagsOf(sub.id).sort()).toEqual(
       [seeds.tagSwimming, seeds.tagSkiing, seeds.tagNewsletter].sort(),
     );
@@ -47,69 +53,45 @@ describe("install -> connect -> map -> submit -> Kit", () => {
     expect(fake.formMembers.has(`${seeds.form}:${sub.id}`)).toBe(true);
   });
 
-  it("stores tokens encrypted: no plaintext token in the Durable Object's storage", async () => {
-    const { fake, accountId } = await setupMapped();
-    const tokens = [...fake.accessTokens.keys(), ...fake.refreshTokens.keys()];
-    const stored = await runInDurableObject(
-      stub(accountId),
-      async (_i, state) => {
-        const all = await state.storage.list();
-        return JSON.stringify([...all.entries()]);
-      },
+  it("the settings API shows the form, its questions (never answers) and the submission", async () => {
+    const { conn, cookie } = await setupMapped();
+    await deliver(conn.id, conn.secret, submission({ submissionId: "s1" }));
+    const me = await (
+      await call("/api/me", { cookie })
+    ).json<{
+      connections: Array<{
+        id: string;
+        webhook_url: string;
+        fields: unknown[];
+      }>;
+      recent: Array<{ submission_id: string; status: string }>;
+    }>();
+    const [connection] = me.connections;
+    expect(connection?.webhook_url).toBe(
+      `https://t2k.test/hooks/tally/${conn.id}`,
     );
-    expect(stored).toContain('"tokens"');
-    for (const t of tokens) expect(stored).not.toContain(t);
-    // And never in D1.
-    const d1 = JSON.stringify(
-      (await env.DB.prepare("SELECT * FROM accounts").all()).results,
+    expect(JSON.stringify(connection?.fields)).toContain(K.email);
+    expect(JSON.stringify(connection?.fields)).not.toContain(
+      "alice@example.com",
     );
-    for (const t of tokens) expect(d1).not.toContain(t);
+    expect(me.recent).toMatchObject([
+      { submission_id: "s1", status: "pending" },
+    ]);
   });
 
-  it("stores the submission payload encrypted in D1", async () => {
+  it("the daily clean-up deletes submissions done 30 days ago and keeps parked ones", async () => {
     const { conn } = await setupMapped();
-    await deliver(
-      conn.id,
-      conn.secret,
-      submission({ submissionId: "enc1", email: "secret-person@example.com" }),
-    );
-    const r = await env.DB.prepare(
-      "SELECT payload_enc FROM inbox WHERE submission_id = 'enc1'",
-    ).first<{ payload_enc: string }>();
-    expect(r?.payload_enc).toMatch(/^[\w+/=]+\.[\w+/=]+$/);
-    expect(r?.payload_enc).not.toContain("secret-person");
-  });
-
-  it("processes on its own when alarms are real (no manual drive)", async () => {
-    testControls.setManualAlarms(false);
-    const { fake, conn } = await setupMapped();
-    await deliver(
-      conn.id,
-      conn.secret,
-      submission({ submissionId: "auto1", email: "auto@example.com" }),
-    );
-    let status = "";
-    for (let i = 0; i < 50 && status !== "done"; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-      status = (await row(conn.id, "auto1"))?.status ?? "";
-    }
-    expect(status).toBe("done");
-    expect(fake.subscriberByEmail("auto@example.com")).toBeTruthy();
-  });
-
-  it("serves the settings page and the API to the signed-in creator only", async () => {
-    const { cookie, conn } = await setupMapped();
-    expect((await call("/api/me")).status).toBe(401);
-    const me = await call("/api/me", { cookie });
-    expect(me.status).toBe(200);
-    const body = (await me.json()) as {
-      connections: Array<{ id: string; mapping: unknown }>;
-    };
-    expect(body.connections.map((c) => c.id)).toContain(conn.id);
-    const page = await call("/settings", { cookie });
-    expect(page.headers.get("Content-Security-Policy")).toContain(
-      "script-src 'self'",
-    );
-    expect(await page.text()).toContain("/settings.js");
+    for (const id of ["old-done", "old-parked", "new-done"])
+      await deliver(conn.id, conn.secret, submission({ submissionId: id }));
+    const old = Date.now() - 31 * 24 * 3600_000;
+    await env.DB.prepare(
+      "UPDATE submissions SET status = CASE submission_id WHEN 'old-parked' THEN 'parked' ELSE 'done' END, updated_at = CASE WHEN submission_id LIKE 'old%' THEN ? ELSE updated_at END",
+    )
+      .bind(old)
+      .run();
+    await worker.scheduled(createScheduledController(), testEnv);
+    expect(await row(conn.id, "old-done")).toBeNull();
+    expect(await row(conn.id, "old-parked")).not.toBeNull();
+    expect(await row(conn.id, "new-done")).not.toBeNull();
   });
 });

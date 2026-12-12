@@ -8,8 +8,8 @@
  *  - single-use refresh tokens: reusing one returns invalid_grant,
  *  - 600 requests per 60 s per access token, then 429 "Retry later" with no Retry-After,
  *  - upsert semantics (201 new, 200 existing), unknown custom field keys,
- *    10-field async threshold, idempotent tag / sequence / form adds,
- *  - deleted tags (404 on single tag, failures[] on bulk), inactive sequences,
+ *    10-field async threshold, idempotent tag, sequence and form adds,
+ *  - deleted tags (failures[] on the bulk tag call), inactive sequences,
  *    archived forms (422),
  *  - scripted faults: any status, network errors, and "apply then hang" (the
  *    write lands but the response never arrives in time).
@@ -45,6 +45,11 @@ type Fault =
       remaining: number;
       kind: "applyThenHang";
       ms: number;
+    }
+  | {
+      match: (m: string, p: string) => boolean;
+      remaining: number;
+      kind: "applyThenDrop";
     };
 
 export interface RequestLogEntry {
@@ -56,7 +61,7 @@ export interface RequestLogEntry {
 }
 
 export interface FakeKitOptions {
-  now: () => number;
+  now?: () => number;
   accountId?: number;
   clientId?: string;
   clientSecret?: string;
@@ -77,7 +82,6 @@ export class FakeKit {
   upsertAppliesFieldsToExisting = true;
   rateLimitPerMinute = 600;
   planLapsed = false;
-  webhooksEnabled = true;
   codeTtlSec = 172800;
   refreshTtlSec = 7200;
 
@@ -90,10 +94,6 @@ export class FakeKit {
   taggings = new Set<string>();
   sequenceMembers = new Set<string>();
   formMembers = new Set<string>();
-  webhookEndpoints = new Map<
-    number,
-    { url: string; events: string[]; secret: string }
-  >();
   pendingAsyncFields: Array<{ id: number; fields: Record<string, string> }> =
     [];
 
@@ -111,8 +111,8 @@ export class FakeKit {
   private loseNextRefreshResponse = false;
   private nextId = 1000;
 
-  constructor(opts: FakeKitOptions) {
-    this.now = opts.now;
+  constructor(opts: FakeKitOptions = {}) {
+    this.now = opts.now ?? Date.now;
     this.accountId =
       opts.accountId ?? 4000 + Math.floor(Math.random() * 1_000_000);
     this.clientId = opts.clientId ?? "synthetic-client-id";
@@ -191,6 +191,17 @@ export class FakeKit {
       remaining: times,
       kind: "applyThenHang",
       ms,
+    });
+  }
+  /** The write lands in Kit, but the connection drops before the answer arrives. */
+  applyThenDrop(
+    match: string | RegExp | ((m: string, p: string) => boolean),
+    times: number,
+  ): void {
+    this.faults.push({
+      match: matcher(match),
+      remaining: times,
+      kind: "applyThenDrop",
     });
   }
   /** F8: Kit rotates the pair, but the response never reaches us. */
@@ -285,6 +296,10 @@ export class FakeKit {
       entry.status = -2;
       await delay(fault.ms);
     }
+    if (fault?.kind === "applyThenDrop") {
+      entry.status = -2;
+      return HttpResponse.error();
+    }
     return res;
   }
 
@@ -356,11 +371,6 @@ export class FakeKit {
       }));
       return HttpResponse.json({ tags, pagination: page(false) });
     }
-    if (
-      (m = /^\/v4\/tags\/(\d+)\/subscribers\/(\d+)$/.exec(path)) &&
-      method === "POST"
-    )
-      return this.tag(Number(m[1]), Number(m[2]));
     if (path === "/v4/bulk/tags/subscribers" && method === "POST")
       return this.bulkTag(body);
     if (
@@ -432,44 +442,6 @@ export class FakeKit {
           uid: String(id),
         })),
       );
-    if (path === "/v4/webhook_endpoints" && method === "POST") {
-      if (!this.webhooksEnabled) return notFound();
-      const b = body as { url?: string; events?: string[] } | null;
-      if (!b?.url || !Array.isArray(b.events) || !b.events.length)
-        return HttpResponse.json(
-          { errors: ["events must include at least one event type"] },
-          { status: 422 },
-        );
-      const id = this.nextId++;
-      const secret = `fake-endpoint-secret-${id}`;
-      this.webhookEndpoints.set(id, { url: b.url, events: b.events, secret });
-      return HttpResponse.json(
-        {
-          webhook_endpoint: {
-            id,
-            name: `Webhook ${id}`,
-            url: b.url,
-            events: b.events,
-            status: "active",
-            source: "app",
-            description: null,
-            created_by_app: null,
-            created_at: "2026-12-12T00:00:00Z",
-            previous_secret_expires_at: null,
-            secret,
-          },
-        },
-        { status: 201 },
-      );
-    }
-    if (
-      (m = /^\/v4\/webhook_endpoints\/(\d+)$/.exec(path)) &&
-      method === "DELETE"
-    ) {
-      return this.webhookEndpoints.delete(Number(m[1]))
-        ? new HttpResponse(null, { status: 204 })
-        : notFound();
-    }
     return notFound();
   }
 
@@ -681,18 +653,6 @@ export class FakeKit {
     if (f.unknown.length)
       out.warnings = f.unknown.map((k) => `Unknown custom field: ${k}`);
     return HttpResponse.json(out, { status: count > 10 ? 202 : 200 });
-  }
-
-  private tag(tagId: number, subId: number): Response {
-    const sub = this.subscribers.get(subId);
-    if (!this.tags.has(tagId) || !sub) return notFound();
-    const key = `${tagId}:${subId}`;
-    const already = this.taggings.has(key);
-    this.taggings.add(key);
-    return HttpResponse.json(
-      { subscriber: { ...sub, tagged_at: "2026-12-12T00:00:00Z" } },
-      { status: already ? 200 : 201 },
-    );
   }
 
   private bulkTag(body: unknown): Response {

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy - Tally to Kit</title>
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <header><a href="/" class="brand">Tally to Kit</a></header>
+    <main>
+      <h1>Privacy</h1>
+      <p>
+        Tally to Kit copies the answers from a Tally form you connect into your
+        own Kit account, as you mapped them.
+      </p>
+      <ul>
+        <li>
+          Kit access tokens and Tally signing secrets are stored encrypted
+          (AES-256-GCM).
+        </li>
+        <li>
+          Each submission is stored encrypted until it is in Kit, then the
+          answers are deleted. The record that it arrived is deleted 30 days
+          later. A submission that failed is deleted 30 days after it failed. A
+          submission waiting for you (for example on a deleted Kit tag) is kept
+          until you fix it or retry it.
+        </li>
+        <li>
+          Logs hold ids, statuses and Kit&#39;s error messages, never answers or
+          tokens.
+        </li>
+        <li>Nothing is sold or shared.</li>
+      </ul>
+    </main>
+  </body>
+</html>

@@ -14,12 +14,11 @@ jobs:
     # Secrets live only in the `live` environment, which needs a reviewer.
     environment: live
     env:
-      STAGING_URL: ${{ vars.STAGING_URL }}
+      T2K_URL: ${{ vars.T2K_URL }}
       TALLY_FORM_URL: ${{ vars.TALLY_FORM_URL }}
       T2K_CONNECTION_ID: ${{ vars.T2K_CONNECTION_ID }}
       T2K_EXPECT_TAG: ${{ vars.T2K_EXPECT_TAG }}
       T2K_PROBE_SEQUENCE_ID: ${{ vars.T2K_PROBE_SEQUENCE_ID }}
-      CI_RUN_TOKEN: ${{ secrets.CI_RUN_TOKEN }}
       KIT_OBSERVER_API_KEY: ${{ secrets.KIT_OBSERVER_API_KEY }}
       T2K_CONNECTION_SECRET: ${{ secrets.T2K_CONNECTION_SECRET }}
       T2K_TEST_EMAIL: ${{ secrets.T2K_TEST_EMAIL }}

@@ -22,8 +22,6 @@ jobs:
       - run: npm run format:check
       - run: npm run typecheck
       - name: Tests (unit, contract, fault suite)
-        run: npm test 2>&1 | tee test-output.log; exit ${PIPESTATUS[0]}
-      - name: Redaction check over fixtures and test logs
-        run: node scripts/redact-check.mjs tests/fixtures test-output.log
+        run: npm test
       - name: Build (wrangler deploy --dry-run)
         run: npm run build

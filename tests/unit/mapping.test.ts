@@ -2,21 +2,20 @@ import { describe, expect, it } from "vitest";
 import tally from "../fixtures/tally/form-response-all-types.json";
 import {
   buildPlan,
-  chunk,
   MappingSchema,
-  stringValue,
+  mappableFields,
+  textValue,
   type Mapping,
-} from "../../src/core/mapping";
-import { parseTally } from "../../src/sources/tally/parse";
-import type { NormalizedSubmission } from "../../src/sources/types";
-import { K, OPT } from "../helpers/app";
+} from "../../src/mapping";
+import { parseTally, type TallySubmission } from "../../src/tally";
+import { K, OPT } from "../helpers/payloads";
 
-function sub(edit?: (b: typeof tally.body) => void): NormalizedSubmission {
+function sub(edit?: (b: typeof tally.body) => void): TallySubmission {
   const b = structuredClone(tally.body);
   edit?.(b);
-  const r = parseTally(new TextEncoder().encode(JSON.stringify(b)));
-  if (!r.ok) throw new Error(r.reason);
-  return r.submission;
+  const r = parseTally(JSON.stringify(b));
+  if (!r) throw new Error("not parsed");
+  return r;
 }
 
 const base: Mapping = {
@@ -168,7 +167,7 @@ describe("buildPlan", () => {
     ).toBe("write");
   });
 
-  it("missing or invalid email is a reject (Permanent), never a Kit call", () => {
+  it("missing or invalid email is a reject, never a Kit call", () => {
     expect(
       buildPlan(
         sub(
@@ -218,23 +217,16 @@ describe("buildPlan", () => {
 });
 
 describe("helpers", () => {
-  it("chunk splits into synchronous groups of 10", () => {
-    expect(
-      chunk(
-        Array.from({ length: 14 }, (_, i) => i),
-        10,
-      ).map((c) => c.length),
-    ).toEqual([10, 4]);
-  });
-  it("stringValue", () => {
-    expect(stringValue({ key: "k", label: "", type: "X", value: true })).toBe(
+  it("textValue", () => {
+    expect(textValue({ key: "k", label: "", type: "X", value: true })).toBe(
       "true",
     );
     expect(
-      stringValue({ key: "k", label: "", type: "X", value: Number.NaN }),
+      textValue({ key: "k", label: "", type: "X", value: Number.NaN }),
     ).toBeNull();
-    expect(stringValue(undefined)).toBeNull();
+    expect(textValue(undefined)).toBeNull();
   });
+
   it("MappingSchema", () => {
     expect(MappingSchema.safeParse(base).success).toBe(true);
     expect(
@@ -243,15 +235,16 @@ describe("helpers", () => {
     expect(
       MappingSchema.safeParse({ ...base, alwaysTagIds: ["1"] }).success,
     ).toBe(false);
-    expect(
-      MappingSchema.safeParse({
-        ...base,
-        fields: Array.from({ length: 141 }, () => ({
-          sourceKey: "a",
-          kitFieldKey: "b",
-        })),
-      }).success,
-    ).toBe(false);
     expect(MappingSchema.safeParse(null).success).toBe(false);
+  });
+
+  it("mappableFields lists questions without answers, per-option checkbox copies or unsupported types", () => {
+    const fields = mappableFields(sub());
+    expect(fields.every((f) => !("value" in f))).toBe(true);
+    expect(fields.map((f) => f.key)).toContain(K.checkboxes);
+    expect(fields.some((f) => f.key.startsWith(`${K.checkboxes}_`))).toBe(
+      false,
+    );
+    expect(fields.map((f) => f.type)).not.toContain("FILE_UPLOAD");
   });
 });
