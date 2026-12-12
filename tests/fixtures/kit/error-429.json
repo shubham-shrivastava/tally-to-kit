@@ -1,0 +1,15 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/rate-limits.md",
+    "built": "2026-12-12",
+    "notes": "'The response body is the plain text Retry later, not JSON. The response does not include a Retry-After header.'"
+  },
+  "response": {
+    "status": 429,
+    "headers": {
+      "content-type": "text/plain"
+    },
+    "text": "Retry later"
+  }
+}

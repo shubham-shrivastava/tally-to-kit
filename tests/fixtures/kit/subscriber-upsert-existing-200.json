@@ -1,0 +1,29 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/subscribers/create-a-subscriber.md",
+    "built": "2026-12-12",
+    "notes": "200 example (existing subscriber): the docs' example returns `fields: {}`. Whether fields are applied on this path is probe P2."
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v4/subscribers",
+    "body": {
+      "first_name": "Alice",
+      "email_address": "alice@example.com"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "subscriber": {
+        "id": 26,
+        "first_name": "Alice",
+        "email_address": "alice@example.com",
+        "state": "inactive",
+        "created_at": "2023-02-17T11:43:55Z",
+        "fields": {}
+      }
+    }
+  }
+}

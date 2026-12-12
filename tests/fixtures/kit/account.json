@@ -1,0 +1,52 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/accounts/get-current-account.md",
+    "built": "2026-12-12",
+    "notes": "Email addresses moved to example.com."
+  },
+  "request": {
+    "method": "GET",
+    "path": "/v4/account"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "user": {
+        "email": "test@example.com",
+        "id": 4
+      },
+      "account": {
+        "id": 4,
+        "name": "Kit Greetings",
+        "plan_type": "creator",
+        "primary_email_address": "test@example.com",
+        "created_at": "2023-02-17T11:43:55Z",
+        "timezone": {
+          "name": "America/New_York",
+          "friendly_name": "Eastern Time (US & Canada)",
+          "utc_offset": "-05:00"
+        },
+        "sending_addresses": [
+          {
+            "email_address": "joe4@example.com",
+            "from_name": "Joe",
+            "status": "pending",
+            "is_default": true,
+            "is_verified": false,
+            "is_dmarc_configured": false
+          }
+        ],
+        "plan": {
+          "plan_type": "creator",
+          "interval": "month",
+          "subscriber_limit": 1000,
+          "on_trial": false,
+          "trial_lapse_date": null,
+          "renews_at": "2023-03-17T11:43:55Z",
+          "cancels_at": null
+        }
+      }
+    }
+  }
+}

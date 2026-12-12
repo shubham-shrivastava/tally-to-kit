@@ -1,0 +1,15 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/oauth-refresh-token-flow.md",
+    "built": "2026-12-12",
+    "notes": "Kit documents that reusing a refresh token 'returns an invalid_grant error' but not the body. Shape here is RFC 6749 section 5.2. TODO(probe P9) record the real body."
+  },
+  "response": {
+    "status": 400,
+    "body": {
+      "error": "invalid_grant",
+      "error_description": "The provided authorization grant is invalid, expired, revoked, does not match the redirection URI used in the authorization request, or was issued to another client."
+    }
+  }
+}

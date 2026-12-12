@@ -1,0 +1,48 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/forms/list-forms.md",
+    "built": "2026-12-12",
+    "notes": "Subdomain in embed URLs changed to example.com hosts."
+  },
+  "request": {
+    "method": "GET",
+    "path": "/v4/forms?per_page=1000"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "forms": [
+        {
+          "id": 17,
+          "name": "Sign up",
+          "created_at": "2023-02-17T11:43:55Z",
+          "type": "embed",
+          "format": null,
+          "embed_js": "https://forms.example.com/f049e3d9ab/index.js",
+          "embed_url": "https://forms.example.com/f049e3d9ab",
+          "archived": false,
+          "uid": "f049e3d9ab"
+        },
+        {
+          "id": 16,
+          "name": "Lead gen",
+          "created_at": "2023-02-17T11:43:55Z",
+          "type": "hosted",
+          "format": null,
+          "embed_js": "https://forms.example.com/ae7c1adaa1/index.js",
+          "embed_url": "https://forms.example.com/ae7c1adaa1",
+          "archived": false,
+          "uid": "ae7c1adaa1"
+        }
+      ],
+      "pagination": {
+        "has_previous_page": false,
+        "has_next_page": false,
+        "start_cursor": "WzE3XQ==",
+        "end_cursor": "WzE2XQ==",
+        "per_page": 500
+      }
+    }
+  }
+}

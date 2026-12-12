@@ -1,0 +1,28 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/oauth-refresh-token-flow.md",
+    "built": "2026-12-12",
+    "notes": "Step 8. The page's code samples send the refresh token as `code`; the parameter list says `refresh_token`, which we use. Refresh tokens are single-use."
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v4/oauth/token",
+    "body": {
+      "client_id": "YOUR_CLIENT_ID",
+      "grant_type": "refresh_token",
+      "refresh_token": "abc123"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "access_token": "YOUR_NEW_ACCESS_TOKEN",
+      "token_type": "Bearer",
+      "expires_in": 7200,
+      "refresh_token": "YOUR_NEW_REFRESH_TOKEN",
+      "scope": "public",
+      "created_at": 1710270147
+    }
+  }
+}

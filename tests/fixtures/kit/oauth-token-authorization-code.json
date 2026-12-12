@@ -1,0 +1,30 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/oauth-refresh-token-flow.md",
+    "built": "2026-12-12",
+    "notes": "Example response of step 5 (code exchange)."
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v4/oauth/token",
+    "body": {
+      "client_id": "YOUR_CLIENT_ID",
+      "client_secret": "YOUR_CLIENT_SECRET",
+      "grant_type": "authorization_code",
+      "code": "abc123",
+      "redirect_uri": "https://oauth2.example.com/callback"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "access_token": "YOUR_ACCESS_TOKEN_HERE",
+      "token_type": "Bearer",
+      "expires_in": 172800,
+      "refresh_token": "YOUR_REFRESH_TOKEN_HERE",
+      "scope": "public",
+      "created_at": 1710270147
+    }
+  }
+}

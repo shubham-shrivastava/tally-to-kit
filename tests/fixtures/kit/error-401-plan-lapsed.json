@@ -1,0 +1,16 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/response-codes.md",
+    "built": "2026-12-12",
+    "notes": "Kit: 401 when 'an account no longer has access to apps (due to their trial lapsing, being on a free account, failed account payment etc.)'. Message text is SYNTHETIC (probe P8); the app classifies by behaviour (401 even after a fresh token), not by this text."
+  },
+  "response": {
+    "status": 401,
+    "body": {
+      "errors": [
+        "This account does not have access to apps"
+      ]
+    }
+  }
+}

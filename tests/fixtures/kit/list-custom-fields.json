@@ -1,0 +1,31 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/custom-fields/list-custom-fields.md",
+    "built": "2026-12-12"
+  },
+  "request": {
+    "method": "GET",
+    "path": "/v4/custom_fields?per_page=1000"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "custom_fields": [
+        {
+          "id": 1,
+          "name": "ck_field_1_last_name",
+          "key": "last_name",
+          "label": "Last name"
+        }
+      ],
+      "pagination": {
+        "has_previous_page": false,
+        "has_next_page": false,
+        "start_cursor": "WzFd",
+        "end_cursor": "WzFd",
+        "per_page": 500
+      }
+    }
+  }
+}

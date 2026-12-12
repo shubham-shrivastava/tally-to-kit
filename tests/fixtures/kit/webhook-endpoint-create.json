@@ -1,0 +1,38 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/webhooks/getting-started.md",
+    "built": "2026-12-12",
+    "notes": "secret is returned in plaintext only here. Value replaced with a synthetic one."
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v4/webhook_endpoints",
+    "body": {
+      "url": "https://example.com/kit/webhooks",
+      "events": [
+        "tag.deleted"
+      ]
+    }
+  },
+  "response": {
+    "status": 201,
+    "body": {
+      "webhook_endpoint": {
+        "id": 42,
+        "name": "Webhook 1",
+        "url": "https://example.com/kit/webhooks",
+        "events": [
+          "tag.deleted"
+        ],
+        "status": "active",
+        "source": "app",
+        "description": null,
+        "created_by_app": null,
+        "created_at": "2026-07-29T14:30:00Z",
+        "previous_secret_expires_at": null,
+        "secret": "synthetic-kit-endpoint-secret"
+      }
+    }
+  }
+}

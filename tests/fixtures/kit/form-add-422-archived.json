@@ -1,0 +1,23 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/forms/add-subscriber-to-form.md",
+    "built": "2026-12-12",
+    "notes": "Archived, deleted and restricted forms return 422 and create nothing (since 12 Oct 2026). 'Check for the 422 rather than matching the text.' Text is synthetic."
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v4/forms/36/subscribers/95",
+    "body": {
+      "referrer": "https://tally.so/r/VwbNEw"
+    }
+  },
+  "response": {
+    "status": 422,
+    "body": {
+      "errors": [
+        "Form is archived"
+      ]
+    }
+  }
+}

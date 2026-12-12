@@ -1,0 +1,58 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/tags/bulk-tag-subscribers.md",
+    "built": "2026-12-12",
+    "notes": "200 synchronous (<= 100 taggings) with a failures array. A deleted tag is not a 404 here."
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v4/bulk/tags/subscribers",
+    "body": {
+      "taggings": [
+        {
+          "tag_id": 40,
+          "subscriber_id": 77
+        },
+        {
+          "tag_id": 41,
+          "subscriber_id": 77
+        }
+      ]
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "subscribers": [
+        {
+          "id": 77,
+          "first_name": "Sub",
+          "email_address": "sub@example.com",
+          "created_at": "2023-02-17T11:43:55Z",
+          "tagged_at": "2023-02-17T11:43:55Z"
+        }
+      ],
+      "failures": [
+        {
+          "errors": [
+            "Subscriber does not exist"
+          ],
+          "tagging": {
+            "tag_id": 40,
+            "subscriber_id": null
+          }
+        },
+        {
+          "errors": [
+            "Tag does not exist"
+          ],
+          "tagging": {
+            "tag_id": null,
+            "subscriber_id": 77
+          }
+        }
+      ]
+    }
+  }
+}

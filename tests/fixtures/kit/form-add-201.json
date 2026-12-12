@@ -1,0 +1,37 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/forms/add-subscriber-to-form.md",
+    "built": "2026-12-12",
+    "notes": "201. `referrer` is required by the schema."
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v4/forms/36/subscribers/95",
+    "body": {
+      "referrer": "https://tally.so/r/VwbNEw"
+    }
+  },
+  "response": {
+    "status": 201,
+    "body": {
+      "subscriber": {
+        "id": 92,
+        "first_name": "Alice",
+        "email_address": "alice@example.com",
+        "state": "active",
+        "created_at": "2023-02-17T11:43:55Z",
+        "added_at": "2023-02-17T11:43:55Z",
+        "fields": {},
+        "referrer": "https://tally.so/r/VwbNEw",
+        "referrer_utm_parameters": {
+          "source": "",
+          "medium": "",
+          "campaign": "",
+          "term": "",
+          "content": ""
+        }
+      }
+    }
+  }
+}

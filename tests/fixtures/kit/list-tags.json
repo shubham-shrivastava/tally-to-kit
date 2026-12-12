@@ -1,0 +1,35 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/tags/list-tags.md",
+    "built": "2026-12-12"
+  },
+  "request": {
+    "method": "GET",
+    "path": "/v4/tags?per_page=1000"
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "tags": [
+        {
+          "id": 4,
+          "name": "Tag B",
+          "created_at": "2023-02-17T11:43:55Z"
+        },
+        {
+          "id": 3,
+          "name": "Tag A",
+          "created_at": "2023-02-17T11:43:55Z"
+        }
+      ],
+      "pagination": {
+        "has_previous_page": false,
+        "has_next_page": false,
+        "start_cursor": "WzRd",
+        "end_cursor": "WzNd",
+        "per_page": 500
+      }
+    }
+  }
+}

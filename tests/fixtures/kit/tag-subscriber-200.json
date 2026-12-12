@@ -1,0 +1,27 @@
+{
+  "_meta": {
+    "status": "synthetic until recorded live",
+    "source": "https://developers.kit.com/api-reference/tags/tag-a-subscriber.md",
+    "built": "2026-12-12",
+    "notes": "200 'when the subscriber already has the tag'."
+  },
+  "request": {
+    "method": "POST",
+    "path": "/v4/tags/150/subscribers/66",
+    "body": {}
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "subscriber": {
+        "id": 148,
+        "first_name": "Alice",
+        "email_address": "alice@example.com",
+        "state": "active",
+        "created_at": "2023-02-17T11:43:55Z",
+        "tagged_at": "2023-02-17T11:43:55Z",
+        "fields": {}
+      }
+    }
+  }
+}
