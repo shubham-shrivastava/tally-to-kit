@@ -157,7 +157,7 @@ export class KitApi {
   ): Promise<KitResponse> {
     // The PUT schema marks email_address required. first_name is only sent
     // when mapped.
-    // TODO(probe P12): does a PUT without first_name clear an existing first name?
+    // TODO(probe P11): does a PUT without first_name clear an existing first name?
     const body: Record<string, unknown> = {
       email_address: input.email,
       fields: input.fields,

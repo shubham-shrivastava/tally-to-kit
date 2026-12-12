@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm run typecheck
+      - name: Tests (unit, contract, fault suite)
+        run: npm test 2>&1 | tee test-output.log; exit ${PIPESTATUS[0]}
+      - name: Redaction check over fixtures and test logs
+        run: node scripts/redact-check.mjs tests/fixtures test-output.log
+      - name: Build (wrangler deploy --dry-run)
+        run: npm run build

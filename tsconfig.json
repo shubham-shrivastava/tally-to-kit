@@ -12,11 +12,6 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": [
-    "src/**/*.ts",
-    "tests/**/*.ts",
-    "vitest.config.ts",
-    "vitest.live.config.ts"
-  ],
-  "exclude": ["tests/e2e/**", "node_modules", "dist"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "vitest.config.ts"],
+  "exclude": ["tests/e2e/**", "tests/live/**", "node_modules", "dist"]
 }
