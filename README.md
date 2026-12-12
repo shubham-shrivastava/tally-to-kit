@@ -4,6 +4,8 @@ Every Tally form submission becomes a Kit subscriber, with the custom fields, ta
 
 It is a Kit App Store app (OAuth) running on one Cloudflare Worker, on the Workers Free plan.
 
+Architecture overview: [ARCHITECTURE.pdf](ARCHITECTURE.pdf)
+
 ## How it works
 
 ```mermaid
