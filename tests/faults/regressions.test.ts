@@ -290,7 +290,10 @@ describe("F19 variant: the inbox row lands but the event write fails", () => {
   });
 });
 
-function exportsFetch(path: string, init: RequestInit): Promise<Response> {
+async function exportsFetch(
+  path: string,
+  init: RequestInit,
+): Promise<Response> {
   return worker.fetch(
     new Request(`${ORIGIN}${path}`, init),
     env,
