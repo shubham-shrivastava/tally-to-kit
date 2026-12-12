@@ -2,7 +2,7 @@
 
 Every Tally form submission becomes a Kit subscriber, with the custom fields, tags, sequence and form the creator mapped. Tally retries, Kit outages, rate limits, expired tokens and deleted tags never lose a submission and never write it twice.
 
-It is a Kit App Store app (OAuth) running on one Cloudflare Worker, on the Workers Free plan.
+It is a Kit app (OAuth, built for the Kit App Store) running on one Cloudflare Worker, on the Workers Free plan.
 
 Architecture overview: [ARCHITECTURE.pdf](ARCHITECTURE.pdf)
 
