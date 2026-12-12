@@ -85,8 +85,8 @@ describe("parsers on documented shapes", () => {
   it("bulk tag failures, including the null tag_id on 'Tag does not exist'", () => {
     const f = parseBulkTagFailures(bulkFailures.response.body);
     expect(f).toEqual([
-      { errors: ["Subscriber does not exist"], tagId: 40, subscriberId: null },
-      { errors: ["Tag does not exist"], tagId: null, subscriberId: 77 },
+      { errors: ["Subscriber does not exist"], tagId: 40 },
+      { errors: ["Tag does not exist"], tagId: null },
     ]);
   });
   it("account plan object", () => {

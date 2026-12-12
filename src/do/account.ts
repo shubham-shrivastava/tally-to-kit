@@ -67,6 +67,11 @@ export interface KitResources {
   forms: Array<{ id: number; name: string; archived: boolean }>;
 }
 
+/** The account's Durable Object, addressed by the Kit account id. */
+export function accountStub(env: Env, accountId: number) {
+  return env.ACCOUNT_DO.get(env.ACCOUNT_DO.idFromName(String(accountId)));
+}
+
 const NO_PAUSE: Pause = { until: 0, consecutive429s: 0 };
 
 export class AccountDO extends DurableObject<Env> {
@@ -122,7 +127,6 @@ export class AccountDO extends DurableObject<Env> {
   ): Promise<void> {
     await this.rememberAccount(accountId);
     await this.saveTokens(tokensFrom(raw));
-    await this.ctx.storage.put("pause", NO_PAUSE);
     await unparkAccountRows(this.env.DB, accountId, now());
     await this.scheduleAt(now());
   }
@@ -180,16 +184,27 @@ export class AccountDO extends DurableObject<Env> {
         "refresh_unavailable",
         res?.status ?? null,
       );
-    const body = (await res.json().catch(() => null)) as
-      (TokenResponse & { error?: string }) | null;
+    const text = await res.text();
+    // Kit: reusing a refresh token "returns an invalid_grant error" (RFC 6749).
+    // Only that means the creator must sign in again; rows are parked.
+    if (text.includes("invalid_grant"))
+      throw new KitError("AuthRevoked", "invalid_grant", res.status);
+    const body = parseJson(text) as TokenResponse | null;
     if (res.status !== 200 || !body?.access_token || !body.refresh_token) {
-      // invalid_grant (reused or revoked refresh token) or any client error:
-      // the install needs re-auth. Rows are parked, never failed.
+      // Anything else (say invalid_client after our own secret change) is our
+      // problem, not the creator's: back off and retry.
+      log("error", "refresh_rejected", { kit_status: res.status });
       throw new KitError(
-        "AuthRevoked",
-        body?.error ?? `refresh_status_${res.status}`,
+        "Retryable",
+        `refresh_status_${res.status}`,
         res.status,
       );
+    }
+    // A re-install or a disconnect that happened while this refresh was in
+    // flight wins over the older token lineage.
+    if (this.tokens?.refreshToken !== current.refreshToken) {
+      if (this.tokens) return this.tokens;
+      throw new KitError("AuthRevoked", "disconnected");
     }
     const tokens = tokensFrom(body);
     await this.saveTokens(tokens);
@@ -270,7 +285,10 @@ export class AccountDO extends DurableObject<Env> {
       );
     if (res.status === 413 || res.status >= 500)
       throw new KitError("Retryable", `status_${res.status}`, res.status);
-    if ((await this.pause()).consecutive429s > 0)
+    // A success resets the backoff, but never cuts short a pause that a
+    // concurrent call started while this one was in flight.
+    const pause = await this.pause();
+    if (pause.consecutive429s > 0 && pause.until <= now())
       await this.ctx.storage.put("pause", NO_PAUSE);
     return res;
   };
@@ -281,23 +299,23 @@ export class AccountDO extends DurableObject<Env> {
     body: unknown,
     accessToken: string,
   ): Promise<KitResponse> {
-    const res = await fetch(`${this.env.KIT_API_BASE}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(this.timeoutMs()),
-    }).catch((e: unknown) => {
-      throw new KitError(
-        "Retryable",
-        e instanceof Error && e.name === "TimeoutError" ? "timeout" : "network",
-      );
-    });
-    const text = await res.text();
-    return { status: res.status, text, json: parseJson(text) };
+    try {
+      const res = await fetch(`${this.env.KIT_API_BASE}${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(this.timeoutMs()),
+      });
+      const text = await res.text();
+      return { status: res.status, text, json: parseJson(text) };
+    } catch (e) {
+      const timeout = e instanceof Error && e.name === "TimeoutError";
+      throw new KitError("Retryable", timeout ? "timeout" : "network");
+    }
   }
 
   private api(): KitApi {
@@ -383,8 +401,17 @@ export class AccountDO extends DurableObject<Env> {
       await processRow(this.env, this.api(), accountId, row);
       return null;
     } catch (e) {
-      if (!(e instanceof KitError)) throw e;
-      return handleRowError(this.env.DB, accountId, row, e);
+      // Anything unexpected (a decrypt or D1 error, a bad stored mapping) is a
+      // counted attempt with the normal backoff and 72 h give-up, so one bad
+      // row can never block its batch.
+      const error =
+        e instanceof KitError
+          ? e
+          : new KitError(
+              "Retryable",
+              `unexpected:${e instanceof Error ? e.name : "unknown"}`,
+            );
+      return handleRowError(this.env.DB, accountId, row, error);
     }
   }
 
@@ -503,7 +530,9 @@ export class AccountDO extends DurableObject<Env> {
   async recheckPlan(): Promise<void> {
     const accountId = await this.accountId();
     try {
-      await this.api().getAccount();
+      const res = await this.api().getAccount();
+      if (res.status !== 200)
+        throw new KitError("AccessDenied", `status_${res.status}`);
       await setAccountStatus(this.env.DB, accountId, "active", null, now());
       await unparkAccountRows(this.env.DB, accountId, now());
       await this.scheduleAt(now());

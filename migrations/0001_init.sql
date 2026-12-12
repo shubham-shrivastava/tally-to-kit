@@ -90,9 +90,7 @@ CREATE TABLE events (
   connection_id TEXT,
   submission_id TEXT,
   kind          TEXT NOT NULL,
-  attempt       INTEGER,
   kit_status    INTEGER,
-  duration_ms   INTEGER,
   detail        TEXT
 );
 CREATE INDEX events_kind_ts ON events(kind, ts);

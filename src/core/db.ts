@@ -103,15 +103,13 @@ export async function addEvent(
     account_id?: number | null;
     connection_id?: string | null;
     submission_id?: string | null;
-    attempt?: number | null;
     kit_status?: number | null;
-    duration_ms?: number | null;
     detail?: string | null;
   },
 ): Promise<void> {
   await db
     .prepare(
-      "INSERT INTO events (ts, account_id, connection_id, submission_id, kind, attempt, kit_status, duration_ms, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO events (ts, account_id, connection_id, submission_id, kind, kit_status, detail) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(
       e.ts,
@@ -119,9 +117,7 @@ export async function addEvent(
       e.connection_id ?? null,
       e.submission_id ?? null,
       e.kind,
-      e.attempt ?? null,
       e.kit_status ?? null,
-      e.duration_ms ?? null,
       e.detail ?? null,
     )
     .run();
@@ -236,7 +232,7 @@ export async function unparkAccountRows(
 ): Promise<number> {
   const res = await db
     .prepare(
-      "UPDATE inbox SET status = 'pending', park_reason = NULL, next_attempt_at = ? WHERE account_id = ? AND status = 'parked' AND park_reason IN ('needs_reauth', 'plan_lapsed', 'uninstalled')",
+      "UPDATE inbox SET status = 'pending', park_reason = NULL, attempts = 0, first_attempt_at = NULL, next_attempt_at = ? WHERE account_id = ? AND status = 'parked' AND park_reason IN ('needs_reauth', 'plan_lapsed', 'uninstalled')",
     )
     .bind(at, accountId)
     .run();
@@ -250,7 +246,7 @@ export async function unparkConnectionRows(
 ): Promise<number> {
   const res = await db
     .prepare(
-      "UPDATE inbox SET status = 'pending', park_reason = NULL, next_attempt_at = ? WHERE connection_id = ? AND status = 'parked' AND (park_reason LIKE 'mapping_broken:%' OR park_reason = 'no_mapping')",
+      "UPDATE inbox SET status = 'pending', park_reason = NULL, attempts = 0, first_attempt_at = NULL, next_attempt_at = ? WHERE connection_id = ? AND status = 'parked' AND (park_reason LIKE 'mapping_broken:%' OR park_reason = 'no_mapping')",
     )
     .bind(at, connectionId)
     .run();

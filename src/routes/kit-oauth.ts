@@ -22,7 +22,7 @@ import {
   startSession,
   type Ctx,
 } from "../core/session";
-import type { TokenResponse } from "../do/account";
+import { accountStub, type TokenResponse } from "../do/account";
 import type { Env } from "../env";
 import { page } from "../ui/page";
 
@@ -34,10 +34,6 @@ interface KitAccount {
     on_trial?: boolean;
     trial_lapse_date?: string | null;
   };
-}
-
-export function accountStub(env: Env, accountId: number) {
-  return env.ACCOUNT_DO.get(env.ACCOUNT_DO.idFromName(String(accountId)));
 }
 
 /** Only send creators back to Kit's own app; anything else would be an open redirect. */

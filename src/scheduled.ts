@@ -6,7 +6,7 @@
 import { log } from "./core/log";
 import { now } from "./core/runtime";
 import type { Env } from "./env";
-import { accountStub } from "./routes/kit-oauth";
+import { accountStub } from "./do/account";
 
 const DAY_MS = 24 * 3600_000;
 

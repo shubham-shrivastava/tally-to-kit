@@ -6,7 +6,7 @@
 import type { MiddlewareHandler } from "hono";
 import { safeEqual } from "../core/crypto";
 import type { AppEnv, Ctx } from "../core/session";
-import { accountStub } from "./kit-oauth";
+import { accountStub } from "../do/account";
 
 export const requireTestToken: MiddlewareHandler<AppEnv> = async (c, next) => {
   const token = c.env.CI_RUN_TOKEN;

@@ -15,7 +15,6 @@ import worker from "../../src/index";
 import { claimDue, finishRow } from "../../src/core/db";
 import { now, testControls } from "../../src/core/runtime";
 import {
-  K,
   ORIGIN,
   call,
   deliver,
@@ -331,6 +330,5 @@ describe("F19: D1 write fails on receive", () => {
         )
       ).length,
     ).toBe(1);
-    void K;
   });
 });

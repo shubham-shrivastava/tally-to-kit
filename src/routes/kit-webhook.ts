@@ -69,29 +69,36 @@ export async function kitWebhook(c: Ctx): Promise<Response> {
     log("warn", "kit_signature_rejected", { account_id: accountId });
     return c.text("Invalid signature", 401);
   }
-  let events: KitEvent[];
+  let events: unknown;
   try {
-    events = (
-      JSON.parse(new TextDecoder().decode(raw)) as { events: KitEvent[] }
-    ).events;
+    events = (JSON.parse(new TextDecoder().decode(raw)) as { events?: unknown })
+      .events;
   } catch {
     return c.text("Bad payload", 400);
   }
-  for (const event of events) {
-    if (await isNewEvent(c, event.id))
-      await markBrokenMappings(c, accountId, event);
+  if (!Array.isArray(events)) return c.text("Bad payload", 400);
+  for (const event of events as KitEvent[]) {
+    if (await alreadySeen(c, event.id)) continue;
+    // Act first, then record the id: if recording fails, Kit's retry acts
+    // again, which is harmless (marking a mapping broken is idempotent).
+    await markBrokenMappings(c, accountId, event);
+    await c.env.DB.prepare(
+      "INSERT INTO seen_kit_events (event_id, received_at) VALUES (?, ?) ON CONFLICT (event_id) DO NOTHING",
+    )
+      .bind(event.id, now())
+      .run();
   }
   return c.text("OK", 200);
 }
 
 /** Dedupe on each event's UUID id, never on delivery_id (retries reuse it). */
-async function isNewEvent(c: Ctx, eventId: string): Promise<boolean> {
-  const res = await c.env.DB.prepare(
-    "INSERT INTO seen_kit_events (event_id, received_at) VALUES (?, ?) ON CONFLICT (event_id) DO NOTHING",
+async function alreadySeen(c: Ctx, eventId: string): Promise<boolean> {
+  const row = await c.env.DB.prepare(
+    "SELECT 1 FROM seen_kit_events WHERE event_id = ?",
   )
-    .bind(eventId, now())
-    .run();
-  return res.meta.changes > 0;
+    .bind(eventId)
+    .first();
+  return row !== null;
 }
 
 /** Which mappings a resource event breaks, as a matcher plus the reason shown to the creator. */

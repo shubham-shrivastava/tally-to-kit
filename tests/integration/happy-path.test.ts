@@ -3,8 +3,6 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { testControls } from "../../src/core/runtime";
 import {
-  K,
-  OPT,
   call,
   deliver,
   drain,
@@ -113,7 +111,5 @@ describe("install -> connect -> map -> submit -> Kit", () => {
       "script-src 'self'",
     );
     expect(await page.text()).toContain("/settings.js");
-    void K;
-    void OPT;
   });
 });

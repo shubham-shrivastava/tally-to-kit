@@ -20,10 +20,9 @@ import {
 } from "../core/mapping";
 import { now } from "../core/runtime";
 import { readSession, type Ctx } from "../core/session";
-import type { KitResources } from "../do/account";
+import { accountStub, type KitResources } from "../do/account";
 import { isPerOptionCheckboxEntry, parseTally } from "../sources/tally/parse";
 import { escapeHtml, page } from "../ui/page";
-import { accountStub } from "./kit-oauth";
 
 export async function settingsPage(c: Ctx): Promise<Response> {
   if (!(await readSession(c))) {

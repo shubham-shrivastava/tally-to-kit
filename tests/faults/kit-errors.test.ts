@@ -35,11 +35,11 @@ async function stepToNextAttempt(
   return true;
 }
 
-describe("F4: 429 storm, every Kit call answers 429 for 3 minutes", () => {
+describe("F4: 429 storm, every Kit call answers 429 for 5 minutes", () => {
   it("sends nothing during each pause, backs off 60 s then 2 m, finishes every row after the storm, fails none", async () => {
     testControls.setRandom(() => 0);
     const { fake, conn, accountId } = await setupMapped();
-    const stormEnds = now() + 3 * 60_000;
+    const stormEnds = now() + 5 * 60_000;
     fake.fail(
       (method, path) => !path.startsWith("/v4/oauth/") && now() < stormEnds,
       1_000_000,
@@ -74,9 +74,9 @@ describe("F4: 429 storm, every Kit call answers 429 for 3 minutes", () => {
     const calls = fake.requests.slice(calledBefore).filter(isApi);
     const stormCalls = calls.filter((c) => c.status === 429);
     const gaps = stormCalls.slice(1).map((c, i) => c.at - stormCalls[i]!.at);
-    expect(stormCalls.length).toBeGreaterThanOrEqual(2);
+    expect(stormCalls.length).toBeGreaterThanOrEqual(3);
     expect(gaps[0]).toBeGreaterThanOrEqual(60_000);
-    if (gaps[1] !== undefined) expect(gaps[1]).toBeGreaterThanOrEqual(120_000);
+    expect(gaps[1]).toBeGreaterThanOrEqual(120_000);
     const all = await env.DB.prepare(
       "SELECT status, attempts FROM inbox WHERE connection_id = ?",
     )

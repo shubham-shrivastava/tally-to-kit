@@ -336,6 +336,5 @@ export function defaultMapping(s: Seeds): Record<string, unknown> {
     sequenceId: s.sequence,
     formId: s.form,
     consentFieldKey: null,
-    optIn: "active",
   };
 }

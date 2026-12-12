@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /**
  * Typed Kit API v4 calls and the error classifier.
  *
@@ -44,78 +46,57 @@ export type KitCall = (
   body?: unknown,
 ) => Promise<KitResponse>;
 
-export interface KitSubscriber {
-  id: number;
-  email_address: string;
-  first_name: string | null;
-  state: string;
-  fields: Record<string, string | null>;
-}
+const SubscriberBody = z.object({
+  subscriber: z.object({
+    id: z.number(),
+    state: z.string(),
+    fields: z.record(z.string(), z.string().nullable()).default({}),
+  }),
+});
+const StringList = z.array(z.string()).catch([]);
+const BulkTagBody = z.object({
+  failures: z
+    .array(
+      z.object({
+        errors: StringList,
+        tagging: z.object({ tag_id: z.number().nullable() }),
+      }),
+    )
+    .catch([]),
+});
 
-export interface UpsertResult {
-  status: number;
-  subscriber: KitSubscriber;
-  warnings: string[];
-}
-
-export interface Paginated<T> {
-  items: T[];
-}
-
-function asObj(v: unknown): Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : {};
-}
+export type KitSubscriber = z.infer<typeof SubscriberBody>["subscriber"];
 
 export function parseSubscriber(json: unknown): KitSubscriber | null {
-  const s = asObj(asObj(json).subscriber);
-  if (typeof s.id !== "number") return null;
-  return {
-    id: s.id,
-    email_address: typeof s.email_address === "string" ? s.email_address : "",
-    first_name: typeof s.first_name === "string" ? s.first_name : null,
-    state: typeof s.state === "string" ? s.state : "unknown",
-    fields: asObj(s.fields) as Record<string, string | null>,
-  };
+  return SubscriberBody.safeParse(json).data?.subscriber ?? null;
 }
 
 export function parseWarnings(json: unknown): string[] {
-  const w = asObj(json).warnings;
-  return Array.isArray(w)
-    ? w.filter((x): x is string => typeof x === "string")
-    : [];
+  return (
+    z.object({ warnings: StringList }).safeParse(json).data?.warnings ?? []
+  );
 }
 
 export function parseErrors(json: unknown): string[] {
-  const e = asObj(json).errors;
-  return Array.isArray(e)
-    ? e.filter((x): x is string => typeof x === "string")
-    : [];
+  return z.object({ errors: StringList }).safeParse(json).data?.errors ?? [];
 }
 
-export interface BulkTagFailure {
-  errors: string[];
-  tagId: number | null;
-  subscriberId: number | null;
+/** Bulk tag `failures`; a deleted tag shows as `tag_id: null` with "Tag does not exist". */
+export function parseBulkTagFailures(
+  json: unknown,
+): Array<{ errors: string[]; tagId: number | null }> {
+  const failures = BulkTagBody.safeParse(json).data?.failures ?? [];
+  return failures.map((f) => ({ errors: f.errors, tagId: f.tagging.tag_id }));
 }
 
-export function parseBulkTagFailures(json: unknown): BulkTagFailure[] {
-  const f = asObj(json).failures;
-  if (!Array.isArray(f)) return [];
-  return f.map((x) => {
-    const o = asObj(x);
-    const t = asObj(o.tagging);
-    return {
-      errors: Array.isArray(o.errors)
-        ? o.errors.filter((e): e is string => typeof e === "string")
-        : [],
-      tagId: typeof t.tag_id === "number" ? t.tag_id : null,
-      subscriberId:
-        typeof t.subscriber_id === "number" ? t.subscriber_id : null,
-    };
-  });
-}
+const ListBody = z.record(z.string(), z.unknown());
+const ListItems = z.array(z.record(z.string(), z.unknown()));
+const PageInfo = z.object({
+  pagination: z.object({
+    has_next_page: z.boolean(),
+    end_cursor: z.string().nullable(),
+  }),
+});
 
 /** Status-code part of the classifier, shared by every call site. */
 export function classifyStatus(status: number): ErrorClass | "ok" | "caller" {
@@ -211,26 +192,23 @@ export class KitApi {
   async listAll(
     path: string,
     key: string,
-    extraQuery = "",
   ): Promise<Array<Record<string, unknown>>> {
     const out: Array<Record<string, unknown>> = [];
-    let after: string | null = null;
+    let after = "";
     for (let page = 0; page < 50; page++) {
-      const q = `per_page=1000${extraQuery}${after ? `&after=${encodeURIComponent(after)}` : ""}`;
-      const res = await this.call("GET", `${path}?${q}`);
+      const cursor = after ? `&after=${encodeURIComponent(after)}` : "";
+      const res = await this.call("GET", `${path}?per_page=1000${cursor}`);
       if (res.status !== 200)
         throw new KitError(
           "Retryable",
           `list ${path} returned ${res.status}`,
           res.status,
         );
-      const body = asObj(res.json);
-      const items = body[key];
-      if (Array.isArray(items)) for (const it of items) out.push(asObj(it));
-      const pg = asObj(body.pagination);
-      if (pg.has_next_page === true && typeof pg.end_cursor === "string")
-        after = pg.end_cursor;
-      else break;
+      const body = ListBody.parse(res.json);
+      out.push(...ListItems.parse(body[key]));
+      const { pagination } = PageInfo.parse(body);
+      if (!pagination.has_next_page || !pagination.end_cursor) break;
+      after = pagination.end_cursor;
     }
     return out;
   }

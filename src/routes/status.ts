@@ -58,7 +58,7 @@ export function privacyPage(): Response {
     `<p>Tally to Kit copies the answers from a Tally form you connect into your own Kit account, as you mapped them.</p>
 <ul>
 <li>Kit access tokens and Tally signing secrets are stored encrypted (AES-256-GCM).</li>
-<li>Each submission is stored encrypted until it is in Kit, then deleted after 7 days (30 days if it could not be delivered), so you can retry it.</li>
+<li>Each submission is stored encrypted. Once it is in Kit it is deleted after 7 days; if it can never be delivered, 30 days after that. A submission waiting for you (for example on a broken mapping) is kept until you fix or retry it.</li>
 <li>Logs hold ids and status codes only: never email addresses, names, answers or tokens.</li>
 <li>Nothing is sold or shared. Disconnecting revokes our Kit access and stops processing.</li>
 </ul>`,

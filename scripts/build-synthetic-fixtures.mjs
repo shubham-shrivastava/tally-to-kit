@@ -4,10 +4,9 @@
  * Kit's and Tally's public docs (read 12 Dec 2026), plus signature vectors
  * computed here with node:crypto, outside the app's own code.
  *
- * Every file is marked "synthetic until recorded live". After the first live
- * session, scripts/record-fixtures (live suite) replaces them with sanitised
- * recordings of real responses, and a diff on re-record is a signal that an
- * upstream API changed.
+ * Every file is marked "synthetic until recorded live". Once the live probes
+ * (tests/live) have run, each file is replaced by a sanitised copy of the
+ * real response; a later diff on re-record means an upstream API changed.
  *
  * Example email addresses from Kit's docs (alice@convertkit.dev) are replaced
  * with addresses on example.com (RFC 2606) so the redaction check can forbid

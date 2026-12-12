@@ -46,11 +46,7 @@ export function buildRecord(
     if (v === undefined) continue;
     if (typeof v === "number" || typeof v === "boolean" || v === null) {
       out[k] = v;
-    } else if (
-      typeof v === "string" &&
-      SAFE_VALUE.test(v) &&
-      !v.includes("@")
-    ) {
+    } else if (typeof v === "string" && SAFE_VALUE.test(v)) {
       out[k] = v;
     } else {
       out[k] = "[redacted]";

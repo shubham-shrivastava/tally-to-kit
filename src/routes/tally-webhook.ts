@@ -12,7 +12,7 @@ import type { Ctx } from "../core/session";
 import { canonicalContent, parseTally } from "../sources/tally/parse";
 import { verifyTallySignature } from "../sources/tally/verify";
 import type { NormalizedSubmission } from "../sources/types";
-import { accountStub } from "./kit-oauth";
+import { accountStub } from "../do/account";
 
 /** Body cap, applied with Hono's bodyLimit middleware in index.ts. */
 export const MAX_BODY_BYTES = 256 * 1024;
