@@ -14,7 +14,7 @@
       "binding": "DB",
       "database_name": "tally-to-kit",
       // Replace with the id printed by `wrangler d1 create tally-to-kit`.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "33dbc100-94f6-438b-9a32-34146868af94",
       "migrations_dir": "migrations",
     },
   ],
