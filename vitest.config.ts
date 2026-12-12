@@ -31,5 +31,8 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     exclude: ["tests/live/**", "tests/e2e/**", "node_modules/**"],
     setupFiles: ["./tests/setup.ts"],
+    // Each file boots its own Workers runtime; on a busy CI runner a full
+    // install-to-delivery test can pass 5 s, so allow 20 s.
+    testTimeout: 20_000,
   },
 });
