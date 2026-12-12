@@ -12,7 +12,7 @@ export interface Env {
   PUBLIC_URL: string;
   /** Kit API origin. https://api.kit.com in production; configurable so tests and staging can point elsewhere. */
   KIT_API_BASE: string;
-  /** Per-request timeout for Kit calls, in ms. Plan: 15 s. */
+  /** Per-request timeout for Kit calls, in ms (default 15000). */
   KIT_TIMEOUT_MS?: string;
   /** "1" enables the staging-only test hooks under /api/test. Never set in production. */
   TEST_HOOKS?: string;
