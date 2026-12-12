@@ -28,7 +28,10 @@ describe("install -> connect -> map -> submit -> Kit", () => {
     });
     expect((await deliver(conn.id, conn.secret, raw)).status).toBe(200);
     expect(queue.sent).toEqual([
-      { connectionId: conn.id, submissionId: "happy1" },
+      expect.objectContaining({
+        connectionId: conn.id,
+        submissionId: "happy1",
+      }),
     ]);
     const pending = await row(conn.id, "happy1");
     expect(pending?.status).toBe("pending");
@@ -77,6 +80,21 @@ describe("install -> connect -> map -> submit -> Kit", () => {
     expect(me.recent).toMatchObject([
       { submission_id: "s1", status: "pending" },
     ]);
+  });
+
+  it("the daily clean-up queues again a submission pending for over a day", async () => {
+    const { conn } = await setupMapped();
+    await deliver(conn.id, conn.secret, submission({ submissionId: "lost" }));
+    queue.sent = []; // its queue message is gone
+    await env.DB.prepare(
+      "UPDATE submissions SET updated_at = ? WHERE submission_id = 'lost'",
+    )
+      .bind(Date.now() - 25 * 3600_000)
+      .run();
+    await worker.scheduled(createScheduledController(), testEnv);
+    expect(queue.sent.map((j) => j.submissionId)).toEqual(["lost"]);
+    await drain();
+    expect((await row(conn.id, "lost"))?.status).toBe("done");
   });
 
   it("the daily clean-up deletes submissions done 30 days ago and keeps parked ones", async () => {

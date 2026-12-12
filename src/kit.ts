@@ -2,8 +2,8 @@
  * Kit API v4 calls, and what each kind of failure means for a submission.
  */
 import { z } from "zod";
-import type { Env } from "./env";
-import { KIT_API, tokensFor } from "./tokens";
+import { KIT_API, type Env } from "./env";
+import { tokensFor } from "./tokens";
 
 /**
  * - retry: Kit is down, slow or unreachable. Try again later.
@@ -32,17 +32,23 @@ export type KitCall = (
   body?: unknown,
 ) => Promise<unknown>;
 
-/** Calls Kit as one account. A 401 gets one token refresh and one retry. */
+/**
+ * Calls Kit as one account. The token is fetched once and kept for the
+ * following calls; a 401 gets one token refresh and one retry.
+ */
 export function kitFor(env: Env, accountId: number): KitCall {
   const tokens = tokensFor(env, accountId);
+  let current: string | null = null;
   return async (method, path, body) => {
-    let token = await tokens.accessToken();
-    if (!token) throw new KitError("needs_reauth", "no Kit tokens");
-    let res = await send(method, path, body, token);
+    // `used` is this call's token; `current` may change under parallel calls.
+    const used = (current ??= await tokens.accessToken());
+    if (!used) throw new KitError("needs_reauth", "no Kit tokens");
+    let res = await send(method, path, body, used);
     if (res.status === 401) {
-      token = await tokens.accessToken(token);
-      if (!token) throw new KitError("needs_reauth", "Kit refused the refresh");
-      res = await send(method, path, body, token);
+      current = await tokens.accessToken(used);
+      if (!current)
+        throw new KitError("needs_reauth", "Kit refused the refresh");
+      res = await send(method, path, body, current);
       if (res.status === 401)
         throw new KitError("no_access", "Kit refused a fresh token");
     }

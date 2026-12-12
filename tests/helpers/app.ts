@@ -18,16 +18,19 @@ export const ORIGIN = "https://t2k.test";
 /** The queue binding: records what the Worker sends; can be told to fail. */
 export const queue = {
   sent: [] as Job[],
+  /** The delay asked for with each sent message, in the same order. */
+  delays: [] as Array<number | undefined>,
   failures: 0,
-  async send(body: Job) {
+  async send(body: Job, options?: QueueSendOptions) {
     if (this.failures > 0) {
       this.failures--;
       throw new Error("queue unavailable");
     }
     this.sent.push(body);
+    this.delays.push(options?.delaySeconds);
   },
-  async sendBatch(messages: Iterable<{ body: Job }>) {
-    for (const m of messages) await this.send(m.body);
+  async sendBatch(messages: Iterable<MessageSendRequest<Job>>) {
+    for (const m of messages) await this.send(m.body, m);
   },
 };
 
@@ -189,6 +192,7 @@ export async function runQueue(
 
 /** Runs the consumer on everything the Worker queued so far. */
 export function drain(): Promise<Run> {
+  queue.delays = [];
   return runQueue(queue.sent.splice(0));
 }
 
@@ -280,7 +284,7 @@ export function defaultMapping(s: Seeds) {
     hiddenRules: [
       { sourceKey: K.hidden, equals: "newsletter", tagId: s.tagNewsletter },
     ],
-    alwaysTagIds: [],
+    alwaysTagId: null,
     sequenceId: s.sequence,
     formId: s.form,
     consentFieldKey: null,

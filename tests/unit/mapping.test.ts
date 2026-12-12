@@ -24,7 +24,7 @@ const base: Mapping = {
   fields: [],
   optionTags: [],
   hiddenRules: [],
-  alwaysTagIds: [],
+  alwaysTagId: null,
   sequenceId: null,
   formId: null,
   consentFieldKey: null,
@@ -109,7 +109,7 @@ describe("buildPlan", () => {
 
   it("dedupes tags across rules and always-tags", () => {
     const p = write({
-      alwaysTagIds: [5, 1],
+      alwaysTagId: 5,
       optionTags: [
         { sourceKey: K.checkboxes, optionId: OPT.swimming, tagId: 1 },
       ],
@@ -225,6 +225,7 @@ describe("helpers", () => {
       textValue({ key: "k", label: "", type: "X", value: Number.NaN }),
     ).toBeNull();
     expect(textValue(undefined)).toBeNull();
+    expect(textValue({ key: "k", label: "", type: "X", value: "" })).toBeNull();
   });
 
   it("MappingSchema", () => {
@@ -232,9 +233,9 @@ describe("helpers", () => {
     expect(
       MappingSchema.safeParse({ ...base, emailFieldKey: "" }).success,
     ).toBe(false);
-    expect(
-      MappingSchema.safeParse({ ...base, alwaysTagIds: ["1"] }).success,
-    ).toBe(false);
+    expect(MappingSchema.safeParse({ ...base, alwaysTagId: "1" }).success).toBe(
+      false,
+    );
     expect(MappingSchema.safeParse(null).success).toBe(false);
   });
 

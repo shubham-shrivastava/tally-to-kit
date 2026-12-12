@@ -13,6 +13,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   queue.sent = [];
+  queue.delays = [];
   queue.failures = 0;
   // No test may reach the real network. Handlers added in a test are
   // prepended, so they take precedence over this catch-all.

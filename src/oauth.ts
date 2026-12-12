@@ -8,8 +8,10 @@
  */
 import { requeue } from "./deliver";
 import { randomHex } from "./crypto";
+import { deleteCookie } from "hono/cookie";
 import { readCookie, startSession, writeCookie, type Ctx } from "./session";
-import { KIT_API, tokensFor, type TokenResponse } from "./tokens";
+import { KIT_API } from "./env";
+import { tokensFor, type TokenResponse } from "./tokens";
 
 interface OAuthState {
   state: string;
@@ -67,6 +69,7 @@ export async function callback(c: Ctx): Promise<Response> {
     "account_id = ? AND status = 'parked' AND reason IN ('needs_reauth', 'no_access')",
     account.id,
   );
+  deleteCookie(c, "oauth", { path: "/" });
   await startSession(c, account.id);
   return c.redirect(saved.kitRedirect ?? "/");
 }

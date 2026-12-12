@@ -1,7 +1,9 @@
 /**
  * Kit OAuth and the guards on the settings API.
  */
+import { createExecutionContext } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
+import worker from "../../src/index";
 import {
   accountStatus,
   call,
@@ -11,6 +13,7 @@ import {
   newFakeKit,
   saveMapping,
   setupMapped,
+  testEnv,
 } from "../helpers/app";
 
 /** Starts an install and returns the OAuth cookie and state Kit would echo back. */
@@ -90,14 +93,19 @@ describe("settings API guards", () => {
   it("needs a session, and refuses writes from another site or with no Origin", async () => {
     const { cookie } = await setupMapped();
     expect((await call("/api/me")).status).toBe(401);
-    for (const origin of ["https://evil.example.com", ""]) {
-      const res = await call("/api/connections", {
-        method: "POST",
-        cookie,
-        headers: origin ? { Origin: origin } : { Origin: "null" },
-      });
-      expect(res.status).toBe(403);
-    }
+    const crossSite = await call("/api/connections", {
+      method: "POST",
+      cookie,
+      headers: { Origin: "https://evil.example.com" },
+    });
+    expect(crossSite.status).toBe(403);
+    const noOrigin = new Request("https://t2k.test/api/connections", {
+      method: "POST",
+      headers: { Cookie: cookie },
+    });
+    expect(noOrigin.headers.has("Origin")).toBe(false);
+    const res = await worker.fetch(noOrigin, testEnv, createExecutionContext());
+    expect(res.status).toBe(403);
   });
 
   it("one account cannot read or change another account's form", async () => {

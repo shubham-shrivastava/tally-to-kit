@@ -66,6 +66,37 @@ describe("the access token expires", () => {
 });
 
 describe("many callers need a refresh at the same moment", () => {
+  it("a caller that waited behind a refresh re-checks and does not refresh again", async () => {
+    const { fake, accountId } = await setupMapped();
+    const rejected = currentPair(fake).access_token;
+    type WithRefresh = { refresh(rejected: string): Promise<string | null> };
+    // One after the other, as blockConcurrencyWhile() runs them.
+    const refreshTwice = async (o: unknown) => {
+      const first = await (o as WithRefresh).refresh(rejected);
+      return [first, await (o as WithRefresh).refresh(rejected)];
+    };
+    const [first, second] = await runInDurableObject(
+      tokens(accountId),
+      refreshTwice,
+    );
+    expect(fake.refreshCalls).toBe(1);
+    expect(second).toBe(first);
+  });
+
+  it("callers rejected with the same token wait for one refresh and share its result", async () => {
+    const { fake, accountId } = await setupMapped();
+    const rejected = currentPair(fake).access_token;
+    const t = tokens(accountId);
+    const results = await Promise.all([
+      t.accessToken(rejected),
+      t.accessToken(rejected),
+      t.accessToken(rejected),
+    ]);
+    expect(fake.refreshCalls).toBe(1);
+    expect(new Set(results).size).toBe(1);
+    expect(results[0]).not.toBe(rejected);
+  });
+
   it("the settings page and the queue consumer together refresh exactly once", async () => {
     const { fake, conn, cookie, accountId } = await setupMapped();
     await deliverMany(conn, ["c0", "c1", "c2"]);

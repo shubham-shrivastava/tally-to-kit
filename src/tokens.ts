@@ -10,9 +10,8 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import { open, seal } from "./crypto";
-import type { Env } from "./env";
+import { KIT_API, type Env } from "./env";
 
-export const KIT_API = "https://api.kit.com";
 /** Refresh this long before the access token expires. */
 const EARLY_MS = 5 * 60_000;
 
@@ -41,7 +40,7 @@ export class KitTokens extends DurableObject<Env> {
       expiresAt: Date.now() + raw.expires_in * 1000,
     };
     const sealed = await seal(
-      this.env.TOKEN_KEK,
+      this.env.ENCRYPTION_KEY,
       JSON.stringify(tokens),
       this.ctx.id.toString(),
     );
@@ -68,7 +67,11 @@ export class KitTokens extends DurableObject<Env> {
   private async load(): Promise<Tokens | null> {
     const sealed = await this.ctx.storage.get<string>("tokens");
     if (!sealed) return null;
-    const json = await open(this.env.TOKEN_KEK, sealed, this.ctx.id.toString());
+    const json = await open(
+      this.env.ENCRYPTION_KEY,
+      sealed,
+      this.ctx.id.toString(),
+    );
     return JSON.parse(json) as Tokens;
   }
 

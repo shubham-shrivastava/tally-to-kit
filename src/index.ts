@@ -6,7 +6,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HTTPException } from "hono/http-exception";
-import { deliverBatch, failBatch } from "./deliver";
+import { deliverBatch, failBatch, requeue } from "./deliver";
 import type { Env, Job } from "./env";
 import { callback, install, login } from "./oauth";
 import { receiveTally } from "./receive";
@@ -51,8 +51,15 @@ app.onError((err, c) => {
   return c.text("Internal error", 500);
 });
 
-/** Submissions done or failed more than 30 days ago are deleted. Parked ones wait for the creator. */
+/**
+ * Daily. A submission still pending after a day has lost its queue message
+ * (a Free-plan queue keeps one for 24 h), so it is queued again. Submissions
+ * done or failed more than 30 days ago are deleted. Parked ones wait for the
+ * creator.
+ */
 async function cleanUp(env: Env): Promise<void> {
+  const dayAgo = Date.now() - 24 * 3600_000;
+  await requeue(env, "status = 'pending' AND updated_at < ?", dayAgo);
   await env.DB.prepare(
     "DELETE FROM submissions WHERE status IN ('done', 'failed') AND updated_at < ?",
   )

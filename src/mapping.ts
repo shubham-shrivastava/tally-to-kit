@@ -11,7 +11,7 @@ import {
 } from "./tally";
 
 /** Field types Kit has no sensible text value for. */
-export const UNSUPPORTED_TYPES = new Set([
+const UNSUPPORTED_TYPES = new Set([
   "RANKING",
   "MATRIX",
   "FILE_UPLOAD",
@@ -24,15 +24,15 @@ const id = z.number().int().positive();
 export const MappingSchema = z.object({
   emailFieldKey: key,
   firstNameFieldKey: key.nullable().default(null),
-  /** Tally answer -> Kit custom field. */
-  fields: z.array(z.object({ sourceKey: key, kitFieldKey: key })),
+  /** Tally answer -> Kit custom field. At most 30, so one submission stays inside the Free plan's 50 calls per queue batch. */
+  fields: z.array(z.object({ sourceKey: key, kitFieldKey: key })).max(30),
   /** Chosen option -> Kit tag. */
   optionTags: z.array(z.object({ sourceKey: key, optionId: key, tagId: id })),
   /** Hidden field equals a value -> Kit tag. */
   hiddenRules: z.array(
     z.object({ sourceKey: key, equals: z.string(), tagId: id }),
   ),
-  alwaysTagIds: z.array(id),
+  alwaysTagId: id.nullable().default(null),
   sequenceId: id.nullable().default(null),
   formId: id.nullable().default(null),
   /** Only subscribe when this field is ticked. */
@@ -57,13 +57,11 @@ export type KitPlan =
   | { kind: "skip"; reason: "no_consent" }
   | { kind: "reject"; reason: "missing_email" | "invalid_email" };
 
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
 export function buildPlan(sub: TallySubmission, mapping: Mapping): KitPlan {
   const byKey = new Map(sub.fields.map((f) => [f.key, f]));
   const email = textValue(byKey.get(mapping.emailFieldKey))?.trim() ?? "";
   if (!email) return { kind: "reject", reason: "missing_email" };
-  if (!EMAIL_PATTERN.test(email))
+  if (!z.email().safeParse(email).success)
     return { kind: "reject", reason: "invalid_email" };
   const consent = mapping.consentFieldKey;
   if (consent && !isTicked(byKey.get(consent)?.value))
@@ -104,7 +102,8 @@ function collectTags(
   all: TallyField[],
   mapping: Mapping,
 ): number[] {
-  const tags = new Set(mapping.alwaysTagIds);
+  const tags = new Set<number>();
+  if (mapping.alwaysTagId) tags.add(mapping.alwaysTagId);
   for (const rule of mapping.optionTags) {
     const source = byKey.get(rule.sourceKey);
     if (!source || isPerOptionCheckbox(source, all)) continue;
@@ -120,7 +119,7 @@ function collectTags(
 /** Kit field values are text. Choice answers become their option texts, comma-joined. */
 export function textValue(field: TallyField | undefined): string | null {
   const value = field?.value;
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return value || null;
   if (typeof value === "number")
     return Number.isFinite(value) ? String(value) : null;
   if (typeof value === "boolean") return String(value);

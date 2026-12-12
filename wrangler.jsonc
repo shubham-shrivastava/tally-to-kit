@@ -1,6 +1,6 @@
 // Tally to Kit: Cloudflare Worker configuration.
 // Secrets are set with `wrangler secret put <NAME>`, never in this file:
-//   KIT_CLIENT_ID, KIT_CLIENT_SECRET, TOKEN_KEK, SESSION_SECRET
+//   KIT_CLIENT_ID, KIT_CLIENT_SECRET, ENCRYPTION_KEY, SESSION_SECRET
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "tally-to-kit",
@@ -27,9 +27,9 @@
     "consumers": [
       {
         "queue": "tally-to-kit",
-        // At most ~13 Kit, D1 and token calls per submission; the Free plan allows 50 per run.
+        // Up to ~13 Kit, D1 and token calls per submission (30 mapped fields at most); the Free plan allows 50 per run.
         "max_batch_size": 3,
-        // One batch at a time, so a 429 from Kit pauses everything.
+        // One batch at a time, so only one batch is calling Kit when it answers 429.
         "max_concurrency": 1,
         // With the delays in src/deliver.ts: about 12 hours of retries.
         "max_retries": 10,

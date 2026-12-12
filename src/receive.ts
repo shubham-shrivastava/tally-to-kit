@@ -6,8 +6,7 @@
  * fails, the error answers 500 and Tally sends the delivery again.
  */
 import { open, seal } from "./crypto";
-import type { Job } from "./env";
-import { payloadContext } from "./deliver";
+import { payloadContext, type Job } from "./env";
 import { mappableFields } from "./mapping";
 import type { Ctx } from "./session";
 import {
@@ -27,7 +26,7 @@ export async function receiveTally(c: Ctx): Promise<Response> {
 
   const body = await c.req.arrayBuffer();
   const secret = await open(
-    c.env.TOKEN_KEK,
+    c.env.ENCRYPTION_KEY,
     connection.signing_secret_enc,
     `signing:${connection.id}`,
   );
@@ -39,8 +38,12 @@ export async function receiveTally(c: Ctx): Promise<Response> {
   const sub = parseTally(text);
   if (!sub) return c.text("Not a Tally form response", 400);
 
-  const job = { connectionId: connection.id, submissionId: sub.submissionId };
   const hash = await answersHash(sub);
+  const job: Job = {
+    connectionId: connection.id,
+    submissionId: sub.submissionId,
+    contentHash: hash,
+  };
   const existing = await c.env.DB.prepare(
     "SELECT status, content_hash FROM submissions WHERE connection_id = ? AND submission_id = ?",
   )
@@ -54,7 +57,7 @@ export async function receiveTally(c: Ctx): Promise<Response> {
   }
 
   // New, or new answers for a submission we have (an edit): store and queue.
-  await saveSubmission(c, job, connection.account_id, sub, text, hash);
+  await saveSubmission(c, job, connection.account_id, sub, text);
   await c.env.QUEUE.send(job);
   return c.text("OK");
 }
@@ -65,9 +68,8 @@ async function saveSubmission(
   accountId: number,
   sub: TallySubmission,
   text: string,
-  hash: string,
 ): Promise<void> {
-  const payload = await seal(c.env.TOKEN_KEK, text, payloadContext(job));
+  const payload = await seal(c.env.ENCRYPTION_KEY, text, payloadContext(job));
   const fields = JSON.stringify(mappableFields(sub));
   await c.env.DB.batch([
     c.env.DB.prepare(
@@ -78,7 +80,7 @@ async function saveSubmission(
       job.connectionId,
       job.submissionId,
       accountId,
-      hash,
+      job.contentHash,
       payload,
       Date.now(),
     ),

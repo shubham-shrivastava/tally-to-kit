@@ -12,6 +12,7 @@ import {
   queue,
   row,
   rows,
+  runQueue,
   setupMapped,
   testEnv,
 } from "../helpers/app";
@@ -72,6 +73,20 @@ describe("same submission, new answers (an edit)", () => {
     expect(fake.tagsOf(sub.id).filter((t) => t === seeds.tagSwimming)).toEqual([
       seeds.tagSwimming,
     ]);
+  });
+
+  it("a message for answers that were since edited writes nothing to Kit", async () => {
+    const { fake, conn } = await setupMapped();
+    const edit = (text: string) =>
+      submission({ submissionId: "ed3", email: "ed3@example.com", text });
+    await deliver(conn.id, conn.secret, edit("v1"));
+    await deliver(conn.id, conn.secret, edit("v2"));
+    const [oldJob, newJob] = queue.sent;
+    const before = fake.apiCalls().length;
+    await runQueue([oldJob!]);
+    expect(fake.apiCalls()).toHaveLength(before);
+    await runQueue([newJob!]);
+    expect(fake.subscriberByEmail("ed3@example.com")!.fields.bio).toBe("v2");
   });
 
   it("an edit that arrives while the old answers are being delivered is not lost", async () => {

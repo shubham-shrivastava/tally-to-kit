@@ -21,7 +21,7 @@ export default defineConfig({
           KIT_CLIENT_ID: "synthetic-client-id",
           KIT_CLIENT_SECRET: "synthetic-client-secret",
           // 32 bytes of 0x01, base64. A synthetic test key, never used anywhere real.
-          TOKEN_KEK: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+          ENCRYPTION_KEY: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
           SESSION_SECRET: "synthetic-session-secret",
         },
       },

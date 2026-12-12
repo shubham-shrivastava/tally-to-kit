@@ -1,5 +1,5 @@
 /**
- * The JSON API behind the settings page (public/settings.html). Every route
+ * The JSON API behind the settings page (public/index.html). Every route
  * runs behind requireSession, so c.var.accountId is the signed-in Kit account.
  */
 import { open, randomHex, seal } from "./crypto";
@@ -73,7 +73,7 @@ export async function createConnection(c: Ctx): Promise<Response> {
       .slice(0, 80) || "Tally form";
   const id = randomHex(16);
   const secret = randomHex(32);
-  const sealed = await seal(c.env.TOKEN_KEK, secret, `signing:${id}`);
+  const sealed = await seal(c.env.ENCRYPTION_KEY, secret, `signing:${id}`);
   await c.env.DB.prepare(
     "INSERT INTO connections (id, account_id, name, signing_secret_enc, created_at) VALUES (?, ?, ?, ?, ?)",
   )
@@ -97,7 +97,7 @@ export async function connectionSecret(c: Ctx): Promise<Response> {
   const connection = await ownedConnection(c);
   if (!connection) return c.json({ error: "not_found" }, 404);
   const secret = await open(
-    c.env.TOKEN_KEK,
+    c.env.ENCRYPTION_KEY,
     connection.signing_secret_enc,
     `signing:${connection.id}`,
   );

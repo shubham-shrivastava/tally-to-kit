@@ -8,12 +8,12 @@
  */
 import { z } from "zod";
 import { open } from "./crypto";
-import type { Env, Job } from "./env";
+import { payloadContext, type Env, type Job } from "./env";
 import { KitError, kitFor, type KitCall } from "./kit";
 import { MappingSchema, buildPlan, type WritePlan } from "./mapping";
 import { parseTally } from "./tally";
 
-/** 1 min, 2, 4, ... capped at 4 h: about 12 h over 10 retries, inside the 24 h a message is kept. */
+/** 1 min, 2, 4, ... capped at 4 h: about 12 h over 10 retries, inside the 24 h a Free-plan queue keeps a message. */
 export function retryDelaySeconds(attempts: number): number {
   return Math.min(60 * 2 ** (attempts - 1), 4 * 3600);
 }
@@ -22,18 +22,25 @@ export async function deliverBatch(
   batch: MessageBatch<Job>,
   env: Env,
 ): Promise<void> {
-  for (const message of batch.messages) {
+  for (const [i, message] of batch.messages.entries()) {
     try {
       await deliver(env, message.body);
       message.ack();
     } catch (e) {
       if (e instanceof KitError && e.problem === "rate_limited") {
         // Kit sends no Retry-After; its docs say a minute resets the limit.
-        // Messages already acked stay acked.
-        batch.retryAll({ delaySeconds: 60 });
+        // A 429 is not the submission's fault, so instead of retrying (which
+        // uses up its retries) the rest of the batch is queued again as new
+        // messages, 60 s from now.
+        const rest = batch.messages.slice(i);
+        await env.QUEUE.sendBatch(
+          rest.map((m) => ({ body: m.body, delaySeconds: 60 })),
+        );
+        batch.ackAll(); // messages already acked or retried keep that outcome
         return;
       }
-      console.warn("delivery_retry", message.body.submissionId, String(e));
+      const reason = e instanceof KitError ? e.problem : (e as Error).name;
+      console.warn("delivery_retry", message.body.submissionId, reason);
       message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
     }
   }
@@ -45,12 +52,7 @@ export async function failBatch(
   env: Env,
 ): Promise<void> {
   for (const { body } of batch.messages)
-    await setStatus(
-      env,
-      body,
-      "failed",
-      "gave up after every retry (about 12 hours)",
-    );
+    await setStatus(env, body, "failed", "gave up after 10 retries");
   batch.ackAll();
 }
 
@@ -72,30 +74,31 @@ async function deliver(env: Env, job: Job): Promise<void> {
   )
     .bind(job.connectionId, job.submissionId)
     .first<Row>();
-  // Done, parked or failed already (a duplicate message), or deleted.
-  if (row?.status !== "pending" || !row.payload_enc) return;
+  // Nothing to do: already done, parked or failed (a duplicate message), or
+  // the answers changed since this message was sent (the edit has its own).
+  if (row?.status !== "pending" || row.content_hash !== job.contentHash) return;
   if (row.account_status !== "active")
-    return setStatus(env, job, "parked", row.account_status, row.content_hash);
-  if (!row.mapping_json)
-    return setStatus(env, job, "parked", "no_mapping", row.content_hash);
+    return setStatus(env, job, "parked", row.account_status);
+  if (!row.mapping_json || !row.payload_enc)
+    return setStatus(env, job, "parked", "no_mapping");
 
-  const text = await open(env.TOKEN_KEK, row.payload_enc, payloadContext(job));
+  const text = await open(
+    env.ENCRYPTION_KEY,
+    row.payload_enc,
+    payloadContext(job),
+  );
   const sub = parseTally(text);
-  if (!sub)
-    return setStatus(env, job, "failed", "unreadable", row.content_hash);
+  if (!sub) return setStatus(env, job, "failed", "unreadable");
   const plan = buildPlan(
     sub,
     MappingSchema.parse(JSON.parse(row.mapping_json)),
   );
-  if (plan.kind === "reject")
-    return setStatus(env, job, "failed", plan.reason, row.content_hash);
-  if (plan.kind === "skip")
-    return setStatus(env, job, "done", plan.reason, row.content_hash);
+  if (plan.kind === "reject") return setStatus(env, job, "failed", plan.reason);
+  if (plan.kind === "skip") return setStatus(env, job, "done", plan.reason);
   const referrer = `https://tally.so/r/${sub.formId ?? ""}`;
   const parkReason = await writeOrPark(env, row.account_id, plan, referrer);
-  if (parkReason)
-    return setStatus(env, job, "parked", parkReason, row.content_hash);
-  await setStatus(env, job, "done", null, row.content_hash);
+  if (parkReason) return setStatus(env, job, "parked", parkReason);
+  await setStatus(env, job, "done", null);
 }
 
 /** Writes the plan; returns a park reason if Kit refused it for good, else null. */
@@ -124,7 +127,7 @@ async function writeOrPark(
 
 const Subscriber = z.object({ subscriber: z.object({ id: z.number() }) });
 const BulkTagResult = z.object({
-  failures: z.array(z.object({ errors: z.array(z.string()) })).catch([]),
+  failures: z.array(z.object({ errors: z.array(z.string()) })).default([]),
 });
 
 /**
@@ -143,7 +146,8 @@ export async function writeToKit(
   };
   const created = await kit("POST", "/v4/subscribers", person);
   const id = Subscriber.parse(created).subscriber.id;
-  // Kit applies at most 10 custom fields at once; more are written later.
+  // With more than 10 custom fields Kit answers 202 and writes them some
+  // time later, so we send 10 per call and they are in Kit when we finish.
   for (let i = 0; i < plan.fields.length; i += 10) {
     const fields = Object.fromEntries(plan.fields.slice(i, i + 10));
     await kit("PUT", `/v4/subscribers/${id}`, { ...person, fields });
@@ -167,25 +171,21 @@ export async function writeToKit(
     });
 }
 
-export const payloadContext = (job: Job) =>
-  `${job.connectionId}:${job.submissionId}`;
-
 /**
- * Sets a submission's status. When `contentHash` is given, only if the
- * answers did not change meanwhile: an edit that arrived during delivery
- * stays pending and is delivered by its own message. Done clears the payload.
+ * Sets a submission's status, only if it is still pending with the answers
+ * this message was sent for: an edit that arrived during delivery stays
+ * pending and is delivered by its own message. Done clears the answers.
  */
 async function setStatus(
   env: Env,
   job: Job,
   status: "done" | "parked" | "failed",
   reason: string | null,
-  contentHash?: string,
 ): Promise<void> {
   await env.DB.prepare(
     `UPDATE submissions SET status = ?1, reason = ?2, updated_at = ?3,
        payload_enc = CASE WHEN ?1 = 'done' THEN NULL ELSE payload_enc END
-     WHERE connection_id = ?4 AND submission_id = ?5 AND status = 'pending' AND content_hash = COALESCE(?6, content_hash)`,
+     WHERE connection_id = ?4 AND submission_id = ?5 AND status = 'pending' AND content_hash = ?6`,
   )
     .bind(
       status,
@@ -193,7 +193,7 @@ async function setStatus(
       Date.now(),
       job.connectionId,
       job.submissionId,
-      contentHash ?? null,
+      job.contentHash,
     )
     .run();
 }
@@ -206,7 +206,7 @@ export async function requeue(
 ): Promise<number> {
   const { results } = await env.DB.prepare(
     `UPDATE submissions SET status = 'pending', reason = NULL, updated_at = ? WHERE ${where}
-     RETURNING connection_id AS connectionId, submission_id AS submissionId`,
+     RETURNING connection_id AS connectionId, submission_id AS submissionId, content_hash AS contentHash`,
   )
     .bind(Date.now(), ...binds)
     .all<Job>();

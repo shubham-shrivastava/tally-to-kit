@@ -29,19 +29,18 @@ async function deliverMany(
 }
 
 describe("Kit answers 429", () => {
-  it("stops calling Kit for the rest of the batch and retries all of it after 60 s", async () => {
+  it("stops calling Kit for the rest of the batch and queues all of it again, 60 s later", async () => {
     const { fake, conn } = await setupMapped();
     await deliverMany(conn, ["r1", "r2", "r3"]);
     fake.fail("POST /v4/subscribers", 1, 429);
     const before = fake.apiCalls().length;
     const run = await drain();
     expect(fake.apiCalls().length - before).toBe(1); // one call, one 429, then nothing
-    expect(run.retried.map((r) => r.delaySeconds)).toEqual([60, 60, 60]);
+    expect(run.retried).toEqual([]);
+    expect(queue.sent.map((j) => j.submissionId)).toEqual(["r1", "r2", "r3"]);
+    expect(queue.delays).toEqual([60, 60, 60]);
 
-    await runQueue(
-      run.retried.map((r) => r.job),
-      2,
-    );
+    await drain();
     for (const id of ["r1", "r2", "r3"])
       expect((await row(conn.id, id))?.status).toBe("done");
   });
@@ -55,9 +54,19 @@ describe("Kit answers 429", () => {
       1,
       429,
     );
-    const run = await drain();
-    expect(run.acked).toEqual(["m0"]);
-    expect(run.retried.map((r) => r.job.submissionId)).toEqual(["a2"]);
+    await drain();
+    expect((await row(conn.id, "a1"))?.status).toBe("done");
+    expect(queue.sent.map((j) => j.submissionId)).toEqual(["a2"]);
+  });
+
+  it("a 429 does not use up a submission's retries, even on its last one", async () => {
+    const { fake, conn } = await setupMapped();
+    await deliverMany(conn, ["last"]);
+    const jobs = queue.sent.splice(0);
+    fake.fail("POST /v4/subscribers", 1, 429);
+    const run = await runQueue(jobs, 11); // a retry here would go to the failed queue
+    expect(run.retried).toEqual([]);
+    expect(queue.sent).toEqual(jobs); // a fresh message, with a fresh retry count
   });
 });
 
@@ -99,30 +108,37 @@ describe("Kit answers 500 or 503, or does not answer", () => {
     const { fake, conn } = await setupMapped();
     fake.fail("POST /v4/subscribers", 1_000, 500);
     await deliverMany(conn, ["x1"]);
+    const [job] = queue.sent;
     const runs = await drainWithRetries(10);
     expect(runs).toHaveLength(11);
     expect(runs.at(-1)!.retried).toHaveLength(1); // Queues now moves it to the failed queue
-    const failed = await runQueue(
-      [{ connectionId: conn.id, submissionId: "x1" }],
-      1,
-      "tally-to-kit-failed",
-    );
+    const failed = await runQueue([job!], 1, "tally-to-kit-failed");
     expect(failed.acked).toEqual(["m0"]);
     expect(await row(conn.id, "x1")).toMatchObject({
       status: "failed",
-      reason: "gave up after every retry (about 12 hours)",
+      reason: "gave up after 10 retries",
     });
+  });
+
+  it("the failed queue never fails newer answers that are still being delivered", async () => {
+    const { conn } = await setupMapped();
+    await deliverMany(conn, ["ed"]);
+    const [oldJob] = queue.sent;
+    await deliver(
+      conn.id,
+      conn.secret,
+      submission({ submissionId: "ed", email: "ed@example.com", text: "new" }),
+    );
+    await runQueue([oldJob!], 1, "tally-to-kit-failed");
+    expect((await row(conn.id, "ed"))?.status).toBe("pending");
   });
 
   it("the failed queue never touches a submission that was delivered meanwhile", async () => {
     const { conn } = await setupMapped();
     await deliverMany(conn, ["ok1"]);
+    const [job] = queue.sent;
     await drain();
-    await runQueue(
-      [{ connectionId: conn.id, submissionId: "ok1" }],
-      1,
-      "tally-to-kit-failed",
-    );
+    await runQueue([job!], 1, "tally-to-kit-failed");
     expect((await row(conn.id, "ok1"))?.status).toBe("done");
   });
 });

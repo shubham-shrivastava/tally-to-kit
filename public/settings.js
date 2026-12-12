@@ -306,7 +306,7 @@ function hiddenRuleInputs(fields, mapping, tags) {
 }
 
 function kitTargetInputs(mapping, kit, tags) {
-  const always = select(tags, mapping.alwaysTagIds?.[0], "(no tag)");
+  const always = select(tags, mapping.alwaysTagId, "(no tag)");
   const sequence = select(
     kit.sequences.map((s) => [s.id, s.name]),
     mapping.sequenceId,
@@ -317,9 +317,9 @@ function kitTargetInputs(mapping, kit, tags) {
   );
   const id = (input) => (input.value ? Number(input.value) : null);
   return {
-    alwaysTagIds: {
+    alwaysTagId: {
       rows: [row("Always add tag", always)],
-      value: () => (always.value ? [Number(always.value)] : []),
+      value: () => id(always),
     },
     sequenceId: {
       rows: [row("Add to sequence", sequence)],
