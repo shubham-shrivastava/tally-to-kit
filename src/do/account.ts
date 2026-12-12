@@ -355,13 +355,8 @@ export class AccountDO extends DurableObject<Env> {
     if (next !== null) await this.scheduleAt(next);
   }
 
-  /** False when paused (rescheduled), or when the account cannot be served (rows parked). */
+  /** False when the account cannot be served; its rows are parked. */
   private async readyToProcess(accountId: number): Promise<boolean> {
-    const { until } = await this.pause();
-    if (until > now()) {
-      await this.scheduleAt(until);
-      return false;
-    }
     const account = await getAccount(this.env.DB, accountId);
     if (!account) return false;
     if (account.status !== "active") {

@@ -99,6 +99,19 @@ describe("concurrent refresh: many callers inside one Durable Object at once", (
   });
 });
 
+describe("a late 401 for a token that was already replaced", () => {
+  it("does not refresh a second time", async () => {
+    const { fake, accountId } = await setupMapped();
+    fake.expireAllAccessTokens();
+    // One of the two first calls answers its 401 slowly (still inside the
+    // 300 ms test timeout), so it lands after the other one has refreshed.
+    fake.applyThenHang("GET /v4/tags", 1, 100);
+    const s = stub(accountId);
+    await Promise.all([s.listResources(), s.listResources()]);
+    expect(fake.refreshCalls).toBe(1);
+  });
+});
+
 describe("F8: the refresh response is lost after Kit rotated the pair", () => {
   it("account needs_reauth, rows parked (never failed), all done after re-auth", async () => {
     const { fake, conn, accountId } = await setupMapped();
