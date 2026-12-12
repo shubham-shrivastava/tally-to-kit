@@ -137,6 +137,42 @@ describe("settings API guards", () => {
     expect(res.status).toBe(400);
   });
 
+  it("renames a form for its owner only, and refuses an empty name", async () => {
+    const a = await setupMapped();
+    const b = await setupMapped();
+    const rename = (cookie: string, name: unknown) =>
+      call(`/api/connections/${a.conn.id}`, {
+        method: "PATCH",
+        cookie,
+        body: JSON.stringify({ name }),
+        headers: { "Content-Type": "application/json" },
+      });
+    expect((await rename(b.cookie, "Stolen")).status).toBe(404);
+    expect((await rename(a.cookie, "   ")).status).toBe(400);
+    expect((await rename(a.cookie, { x: 1 })).status).toBe(400);
+    const res = await rename(a.cookie, "  Newsletter signup  ");
+    expect(await res.json()).toEqual({ name: "Newsletter signup" });
+    const me = await (
+      await call("/api/me", { cookie: a.cookie })
+    ).json<{
+      connections: Array<{ id: string; name: string }>;
+    }>();
+    expect(me.connections.find((c) => c.id === a.conn.id)?.name).toBe(
+      "Newsletter signup",
+    );
+  });
+
+  it("refuses a rename from another site", async () => {
+    const { cookie, conn } = await setupMapped();
+    const res = await call(`/api/connections/${conn.id}`, {
+      method: "PATCH",
+      cookie,
+      body: JSON.stringify({ name: "x" }),
+      headers: { Origin: "https://evil.example.com" },
+    });
+    expect(res.status).toBe(403);
+  });
+
   it("shows the signing secret to its owner", async () => {
     const { cookie, conn } = await setupMapped();
     const res = await call(`/api/connections/${conn.id}/secret`, { cookie });

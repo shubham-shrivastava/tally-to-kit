@@ -64,13 +64,15 @@ export async function kitResources(c: Ctx): Promise<Response> {
   }
 }
 
+/** The form name sent by the settings page, trimmed to 80 characters ("" if none). */
+async function nameFrom(c: Ctx): Promise<string> {
+  const body = await c.req.json<{ name?: unknown }>().catch(() => null);
+  return typeof body?.name === "string" ? body.name.trim().slice(0, 80) : "";
+}
+
 /** A new Tally form: its webhook URL and signing secret, to paste into Tally. */
 export async function createConnection(c: Ctx): Promise<Response> {
-  const body = await c.req.json<{ name?: string }>().catch(() => null);
-  const name =
-    String(body?.name ?? "")
-      .trim()
-      .slice(0, 80) || "Tally form";
+  const name = (await nameFrom(c)) || "Tally form";
   const id = randomHex(16);
   const secret = randomHex(32);
   const sealed = await seal(c.env.ENCRYPTION_KEY, secret, `signing:${id}`);
@@ -102,6 +104,19 @@ export async function connectionSecret(c: Ctx): Promise<Response> {
     `signing:${connection.id}`,
   );
   return c.json({ signing_secret: secret });
+}
+
+/** Renames one of the creator's forms. The name is only shown on the settings page. */
+export async function renameConnection(c: Ctx): Promise<Response> {
+  const name = await nameFrom(c);
+  if (!name) return c.json({ error: "name_required" }, 400);
+  const { meta } = await c.env.DB.prepare(
+    "UPDATE connections SET name = ? WHERE id = ? AND account_id = ?",
+  )
+    .bind(name, c.req.param("id") ?? "", c.var.accountId)
+    .run();
+  if (!meta.changes) return c.json({ error: "not_found" }, 404);
+  return c.json({ name });
 }
 
 /** Saves a mapping, then sends this form's parked submissions again. */

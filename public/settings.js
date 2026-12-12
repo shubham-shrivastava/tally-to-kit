@@ -2,7 +2,10 @@
 // in through textContent, never as HTML.
 
 const app = document.getElementById("app");
-let kitResources = null;
+/** The Kit lists request, shared by every mapping editor until Refresh. */
+let kitLists = null;
+/** Signing secrets already fetched, by form id. */
+const secrets = new Map();
 
 /** Creates an element. `props` are set as properties (text via textContent). */
 function el(tag, props = {}, children = []) {
@@ -19,6 +22,9 @@ function el(tag, props = {}, children = []) {
 /** A labelled row of controls. */
 const row = (label, ...controls) =>
   el("div", { className: "row" }, [el("label", { text: label }), ...controls]);
+
+const button = (text, onclick, className = "secondary") =>
+  el("button", { type: "button", className, text, onclick });
 
 /** A <select> with an empty first choice. `choices` are [value, label] pairs. */
 function select(choices, current, empty = "(none)") {
@@ -58,14 +64,20 @@ function showSignIn() {
 
 function render(me) {
   app.replaceChildren(
-    accountCard(me.account),
-    el("h2", { text: "Tally forms" }),
-    ...me.connections.map(connectionCard),
-    newConnectionCard(),
-    el("h2", { text: "Recent submissions" }),
-    submissionsTable(me),
+    section("Kit account", [accountCard(me.account)]),
+    section("Tally forms", [
+      ...me.connections.map(connectionCard),
+      newConnectionCard(),
+    ]),
+    section("Recent submissions", [submissionsTable(me)]),
   );
 }
+
+const section = (title, children) =>
+  el("section", { className: "section" }, [
+    el("h2", { text: title }),
+    ...children,
+  ]);
 
 function accountCard(account) {
   const help = {
@@ -74,7 +86,7 @@ function accountCard(account) {
       "Kit refused access, often because the plan lapsed. Restore it, then sign in with Kit again.",
   }[account.status];
   return el("div", { className: "card" }, [
-    el("h2", { text: account.name || "Kit account" }),
+    el("p", { className: "account-name", text: account.name || "Kit account" }),
     help &&
       el("p", {
         className: "banner-bad",
@@ -84,104 +96,222 @@ function accountCard(account) {
   ]);
 }
 
+// ----------------------------------------------------------------- adding a form
+
 function newConnectionCard() {
-  const name = el("input", { type: "text", placeholder: "Form name" });
+  const name = el("input", {
+    type: "text",
+    className: "grow",
+    placeholder: "Form name, e.g. Newsletter signup",
+    maxLength: 80,
+  });
+  const message = el("span", { className: "muted" });
   const create = async () => {
     const res = await api("POST", "/api/connections", { name: name.value });
-    if (res.status !== 201) return alert("Could not add the form.");
-    alert(
-      `Paste into Tally > Integrations > Webhooks:\n\nEndpoint URL:\n${res.body.webhook_url}\n\nSigning secret:\n${res.body.signing_secret}`,
-    );
-    load();
+    if (res.status !== 201) {
+      message.textContent = "Could not add the form. Try again.";
+      return;
+    }
+    secrets.set(res.body.id, res.body.signing_secret);
+    await load();
+    document.getElementById(`form-${res.body.id}`)?.scrollIntoView();
   };
   return el("div", { className: "card" }, [
     el("h3", { text: "Add a Tally form" }),
+    el("p", {
+      className: "muted",
+      text: "Give it a name you will recognise. You get a webhook URL and a signing secret to paste into Tally.",
+    }),
     el("div", { className: "row" }, [
       name,
-      el("button", { text: "Create webhook", onclick: create }),
+      button("Add form", create, ""),
+      message,
     ]),
   ]);
 }
+
+// ----------------------------------------------------------------- one form
 
 function connectionCard(connection) {
-  const secret = el("code", { text: "hidden" });
-  const showSecret = async () => {
-    const res = await api("GET", `/api/connections/${connection.id}/secret`);
-    secret.textContent = res.body.signing_secret ?? "?";
+  return el("div", { className: "card", id: `form-${connection.id}` }, [
+    nameHeading(connection),
+    webhookBlock(connection),
+    mappingBlock(connection),
+  ]);
+}
+
+/** The form's name, with a Rename control. */
+function nameHeading(connection) {
+  const heading = el("div", { className: "row card-title" });
+  const show = () =>
+    heading.replaceChildren(
+      el("h3", { text: connection.name }),
+      button("Rename", edit),
+    );
+  const edit = () => {
+    const input = el("input", {
+      type: "text",
+      className: "grow",
+      value: connection.name,
+      maxLength: 80,
+    });
+    const message = el("span", { className: "muted" });
+    const save = async () => {
+      const res = await api("PATCH", `/api/connections/${connection.id}`, {
+        name: input.value,
+      });
+      if (res.status === 200) {
+        connection.name = res.body.name;
+        return show();
+      }
+      message.textContent =
+        res.status === 400
+          ? "Not saved. Enter a name."
+          : "Not saved. Try again.";
+    };
+    heading.replaceChildren(
+      input,
+      button("Save", save, ""),
+      button("Cancel", show),
+      message,
+    );
+    input.focus();
   };
-  const editor = el("div");
-  const label = connection.mapping ? "Edit mapping" : "Set up mapping";
-  return el("div", { className: "card" }, [
-    el("h3", { text: connection.name }),
-    row("Webhook URL", el("code", { text: connection.webhook_url })),
-    row(
-      "Signing secret",
-      secret,
-      el("button", {
-        className: "secondary",
-        text: "Show",
-        onclick: showSecret,
-      }),
-    ),
-    el("button", {
-      text: label,
-      onclick: () => openEditor(connection, editor),
+  show();
+  return heading;
+}
+
+/** Step 1: the webhook URL and signing secret to paste into Tally. */
+function webhookBlock(connection) {
+  const url = connection.webhook_url;
+  return el("div", { className: "block" }, [
+    el("h4", { text: "1. Connect Tally" }),
+    el("p", {
+      className: "muted",
+      text: "Paste both into Tally > Integrations > Webhooks.",
     }),
-    editor,
-  ]);
-}
-
-function submissionsTable(me) {
-  const names = new Map(me.connections.map((c) => [c.id, c.name]));
-  const header = ["Received", "Form", "Status", "Detail", ""];
-  const rows = me.recent.map((s) =>
-    el("tr", {}, [
-      el("td", { text: new Date(s.received_at).toLocaleString() }),
-      el("td", { text: names.get(s.connection_id) ?? "(deleted form)" }),
-      el("td", { className: `status-${s.status}`, text: s.status }),
-      el("td", { className: "mono", text: s.reason ?? "" }),
-      el("td", {}, [s.status !== "done" && retryButton(s)]),
-    ]),
-  );
-  return el("table", {}, [
-    el(
-      "tr",
-      {},
-      header.map((h) => el("th", { text: h })),
+    row(
+      "Webhook URL",
+      el("code", { text: url }),
+      copyButton(() => url),
     ),
-    ...rows,
+    secretRow(connection.id),
   ]);
 }
 
-function retryButton(submission) {
-  const path = `/api/connections/${encodeURIComponent(submission.connection_id)}/submissions/${encodeURIComponent(submission.submission_id)}/retry`;
-  return el("button", {
-    className: "secondary",
-    text: "Retry",
-    onclick: () => api("POST", path).then(load),
-  });
-}
-
-async function openEditor(connection, host) {
-  if (!connection.fields.length) {
-    host.textContent =
-      "No submission yet. Send one test submission through your Tally form, then reload this page.";
-    return;
-  }
-  host.textContent = "Loading your Kit tags and fields...";
-  if (!kitResources) {
-    const res = await api("GET", "/api/kit/resources");
-    if (res.status !== 200) {
-      host.textContent = "Could not reach Kit. Try again in a minute.";
-      return;
+function secretRow(id) {
+  const masked = "••••••••••••••••";
+  const shown = el("code", { text: masked });
+  const secret = async () => {
+    if (!secrets.has(id)) {
+      const res = await api("GET", `/api/connections/${id}/secret`);
+      if (!res.body.signing_secret) throw new Error("no secret");
+      secrets.set(id, res.body.signing_secret);
     }
-    kitResources = res.body;
-  }
-  host.replaceChildren(mappingEditor(connection, kitResources));
+    return secrets.get(id);
+  };
+  const toggle = button("Show", async () => {
+    const hide = toggle.textContent === "Hide";
+    shown.textContent = hide ? masked : await secret().catch(() => "?");
+    toggle.textContent = hide ? "Show" : "Hide";
+  });
+  return row("Signing secret", shown, toggle, copyButton(secret));
 }
 
-function mappingEditor(connection, kit) {
-  const mapping = connection.mapping ?? {};
+/**
+ * A Copy button. `text` may be async (the secret is fetched on first use);
+ * a ClipboardItem takes the pending text, so the copy stays inside the click.
+ */
+function copyButton(text) {
+  const copy = button("Copy", async () => {
+    const blob = Promise.resolve(text()).then(
+      (value) => new Blob([value], { type: "text/plain" }),
+    );
+    try {
+      await navigator.clipboard.write([
+        new ClipboardItem({ "text/plain": blob }),
+      ]);
+      copy.textContent = "Copied";
+    } catch {
+      copy.textContent = "Could not copy";
+    }
+    setTimeout(() => (copy.textContent = "Copy"), 2000);
+  });
+  return copy;
+}
+
+// ----------------------------------------------------------------- the mapping
+
+/** Step 2: the mapping editor, open by default until a mapping is saved. */
+function mappingBlock(connection) {
+  const block = el("div", { className: "block" }, [
+    el("h4", { text: "2. Map Tally answers to Kit" }),
+  ]);
+  if (!connection.fields.length) {
+    block.append(
+      el("p", {
+        className: "notice",
+        text: "Send one test submission from Tally, then reload to map its questions.",
+      }),
+      button("Reload", load),
+    );
+    return block;
+  }
+  const editor = el("div");
+  const status = el("p", {
+    className: connection.mapping ? "muted" : "notice",
+    text: connection.mapping
+      ? "Mapping saved. Submissions go to Kit."
+      : "No mapping yet. Submissions wait here until you save one.",
+  });
+  const toggle = button("Edit mapping", () => {
+    const open = editor.childElementCount > 0;
+    if (open) editor.replaceChildren();
+    else openEditor(connection, editor, connection.mapping ?? {});
+    toggle.textContent = open ? "Edit mapping" : "Hide mapping";
+  });
+  block.append(status, toggle, editor);
+  if (!connection.mapping) toggle.click();
+  return block;
+}
+
+/** Tags, custom fields, sequences and forms from Kit, fetched once per page. */
+function kitResources(fresh = false) {
+  if (fresh || !kitLists) {
+    const request = api("GET", "/api/kit/resources").then((res) => {
+      if (res.status !== 200) throw new Error("Kit unavailable");
+      return res.body;
+    });
+    request.catch(() => kitLists === request && (kitLists = null));
+    kitLists = request;
+  }
+  return kitLists;
+}
+
+async function openEditor(connection, host, mapping, fresh = false) {
+  const loading = el("p", {
+    className: "muted",
+    text: "Loading your Kit tags and fields...",
+  });
+  host.replaceChildren(loading);
+  try {
+    const kit = await kitResources(fresh);
+    // Closed (Hide mapping) while loading: leave it closed.
+    if (host.contains(loading))
+      host.replaceChildren(mappingEditor(connection, kit, mapping, host));
+  } catch {
+    if (!host.contains(loading)) return;
+    host.replaceChildren(
+      el("p", {
+        className: "banner-bad",
+        text: "Could not reach Kit. Try again in a minute.",
+      }),
+      button("Try again", () => openEditor(connection, host, mapping, true)),
+    );
+  }
+}
+
+function mappingEditor(connection, kit, mapping, host) {
   const fields = connection.fields;
   const tags = kit.tags.map((t) => [t.id, t.name]);
   const inputs = {
@@ -191,16 +321,51 @@ function mappingEditor(connection, kit) {
     hiddenRules: hiddenRuleInputs(fields, mapping, tags),
     ...kitTargetInputs(mapping, kit, tags),
   };
-  const message = el("p", { className: "muted" });
+  const refresh = () =>
+    openEditor(connection, host, collect(inputs, true), true);
+  const message = el("span", { className: "muted" });
   const save = () => saveMapping(connection, inputs, message);
-  return el("div", {}, [
+  return el("div", { className: "editor" }, [
+    el("div", { className: "row" }, [
+      el("span", {
+        className: "muted",
+        text: "Pick where each answer goes in your Kit account.",
+      }),
+      button("Refresh Kit lists", refresh),
+    ]),
+    ...emptyKitHints(kit, refresh),
     ...Object.values(inputs).flatMap((input) => input.rows),
     el("div", { className: "row" }, [
-      el("button", { text: "Save mapping", onclick: save }),
+      button("Save mapping", save, ""),
       message,
     ]),
   ]);
 }
+
+/** Kit tags and custom fields must exist in Kit before they can be picked. */
+function emptyKitHints(kit, refresh) {
+  const hint = (text) =>
+    el("p", { className: "notice row" }, [
+      el("span", { text }),
+      button("Refresh", refresh),
+    ]);
+  return [
+    !kit.tags.length &&
+      hint(
+        "Your Kit account has no tags yet. Create them in Kit under Subscribers > All Tags > +, then press Refresh.",
+      ),
+    !kit.customFields.length &&
+      hint(
+        "Your Kit account has no custom fields yet. In Kit, open any subscriber > Custom Fields > Add Custom Field, then press Refresh.",
+      ),
+  ].filter(Boolean);
+}
+
+/** The mapping as the inputs show it now. A draft keeps half-filled rules. */
+const collect = (inputs, draft = false) =>
+  Object.fromEntries(
+    Object.entries(inputs).map(([name, input]) => [name, input.value(draft)]),
+  );
 
 /** Each input builder returns { rows: [elements], value: () => mapping part }. */
 function personInputs(fields, mapping) {
@@ -214,7 +379,10 @@ function personInputs(fields, mapping) {
   const consent = select(choices, mapping.consentFieldKey);
   return {
     emailFieldKey: {
-      rows: [row("Email (required)", email)],
+      rows: [
+        el("h5", { text: "Who to subscribe" }),
+        row("Email (required)", email),
+      ],
       value: () => email.value,
     },
     firstNameFieldKey: {
@@ -236,7 +404,7 @@ function customFieldInputs(fields, mapping, kit) {
   });
   return {
     rows: [
-      el("h3", { text: "Answers to Kit custom fields" }),
+      el("h5", { text: "Answers to Kit custom fields" }),
       ...pairs.map(([, input, label]) => row(label, input)),
     ],
     value: () =>
@@ -262,9 +430,9 @@ function optionTagInputs(fields, mapping, tags) {
   );
   return {
     rows: [
-      el("h3", { text: "Choices to Kit tags" }),
+      pairs.length && el("h5", { text: "Choices to Kit tags" }),
       ...pairs.map(([, , input, label]) => row(label, input)),
-    ],
+    ].filter(Boolean),
     value: () =>
       pairs
         .filter(([, , input]) => input.value)
@@ -293,10 +461,13 @@ function hiddenRuleInputs(fields, mapping, tags) {
       };
     });
   return {
-    rows: rules.map((r) => row(`If ${r.label} equals`, r.equals, r.tag)),
-    value: () =>
+    rows: [
+      rules.length && el("h5", { text: "Hidden fields to Kit tags" }),
+      ...rules.map((r) => row(`If ${r.label} equals`, r.equals, r.tag)),
+    ].filter(Boolean),
+    value: (draft) =>
       rules
-        .filter((r) => r.equals.value && r.tag.value)
+        .filter((r) => r.equals.value && (draft || r.tag.value))
         .map((r) => ({
           sourceKey: r.key,
           equals: r.equals.value,
@@ -318,7 +489,10 @@ function kitTargetInputs(mapping, kit, tags) {
   const id = (input) => (input.value ? Number(input.value) : null);
   return {
     alwaysTagId: {
-      rows: [row("Always add tag", always)],
+      rows: [
+        el("h5", { text: "Every subscriber" }),
+        row("Always add tag", always),
+      ],
       value: () => id(always),
     },
     sequenceId: {
@@ -330,14 +504,11 @@ function kitTargetInputs(mapping, kit, tags) {
 }
 
 async function saveMapping(connection, inputs, message) {
-  const mapping = Object.fromEntries(
-    Object.entries(inputs).map(([name, input]) => [name, input.value()]),
-  );
   message.textContent = "Saving...";
   const res = await api(
     "PUT",
     `/api/connections/${connection.id}/mapping`,
-    mapping,
+    collect(inputs),
   );
   if (res.status !== 200) {
     message.textContent = `Not saved: ${res.body.error ?? res.status}`;
@@ -345,6 +516,68 @@ async function saveMapping(connection, inputs, message) {
   }
   message.textContent = `Saved. ${res.body.retried} waiting submissions sent again.`;
   setTimeout(load, 800);
+}
+
+// ----------------------------------------------------------------- submissions
+
+const STATUS_LABELS = {
+  done: "Done",
+  pending: "Sending",
+  parked: "Needs you",
+  failed: "Failed",
+};
+
+const REASONS = {
+  no_mapping: "Waiting for a mapping",
+  needs_reauth: "Waiting for you to sign in with Kit again",
+  no_access: "Kit refused access. Check your Kit plan, then sign in again",
+  no_consent: "Not subscribed: the consent box was not ticked",
+  missing_email: "No email address in this submission",
+  invalid_email: "The email address is not valid",
+  unreadable: "This submission could not be read",
+};
+
+/** A readable reason. Kit's own refusals are free text and shown as they are. */
+function reasonText(status, reason) {
+  if (!reason) return "";
+  if (REASONS[reason]) return REASONS[reason];
+  return status === "parked" ? `Kit refused it: ${reason}` : reason;
+}
+
+function submissionsTable(me) {
+  if (!me.recent.length)
+    return el("p", { className: "muted", text: "No submissions yet." });
+  const names = new Map(me.connections.map((c) => [c.id, c.name]));
+  const header = ["Received", "Form", "Status", "Detail", ""];
+  const rows = me.recent.map((s) =>
+    el("tr", {}, [
+      el("td", { text: new Date(s.received_at).toLocaleString() }),
+      el("td", { text: names.get(s.connection_id) ?? "(deleted form)" }),
+      el("td", {}, [
+        el("span", {
+          className: `status status-${s.status}`,
+          text: STATUS_LABELS[s.status] ?? s.status,
+        }),
+      ]),
+      el("td", { text: reasonText(s.status, s.reason), title: s.reason ?? "" }),
+      el("td", {}, [s.status !== "done" && retryButton(s)]),
+    ]),
+  );
+  return el("div", { className: "card table-card" }, [
+    el("table", {}, [
+      el(
+        "tr",
+        {},
+        header.map((h) => el("th", { text: h })),
+      ),
+      ...rows,
+    ]),
+  ]);
+}
+
+function retryButton(submission) {
+  const path = `/api/connections/${encodeURIComponent(submission.connection_id)}/submissions/${encodeURIComponent(submission.submission_id)}/retry`;
+  return button("Retry", () => api("POST", path).then(load));
 }
 
 load();

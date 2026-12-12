@@ -128,17 +128,85 @@ input[type="text"] {
 .row label {
   min-width: 220px;
 }
+.account-name {
+  margin: 0;
+  font-weight: 600;
+}
+p.notice,
+p.banner-bad {
+  margin: 8px 0;
+}
+.section {
+  margin: 0 0 32px;
+}
+.section > h2 {
+  margin-top: 0;
+}
+.card-title {
+  justify-content: space-between;
+}
+.card-title h3 {
+  margin: 0;
+  font-size: 17px;
+}
+input.grow {
+  flex: 1;
+  min-width: 260px;
+}
+.block {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 12px;
+}
+h4 {
+  font-size: 15px;
+  margin: 0 0 4px;
+}
+h5 {
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 20px 0 6px;
+}
+.editor {
+  margin-top: 12px;
+}
+.notice.row {
+  justify-content: space-between;
+}
+.table-card {
+  padding: 0;
+  overflow-x: auto;
+}
+td {
+  vertical-align: middle;
+}
+th {
+  background: var(--bg);
+  font-weight: 600;
+}
+.status {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .status-done {
   color: var(--ok);
+  background: #ecfdf3;
 }
-.status-parked,
+.status-pending {
+  color: var(--accent);
+  background: #eef4ff;
+}
+.status-parked {
+  color: var(--warn);
+  background: #fffaeb;
+}
 .status-failed {
   color: var(--bad);
-}
-.status-pending,
-.status-leased {
-  color: var(--warn);
-}
-.hidden {
-  display: none;
+  background: #fef3f2;
 }

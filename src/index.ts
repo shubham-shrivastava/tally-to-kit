@@ -16,6 +16,7 @@ import {
   createConnection,
   kitResources,
   me,
+  renameConnection,
   retrySubmission,
   saveMapping,
 } from "./settings";
@@ -38,6 +39,7 @@ app.use("/api/*", requireSession);
 app.get("/api/me", me);
 app.get("/api/kit/resources", kitResources);
 app.post("/api/connections", createConnection);
+app.patch("/api/connections/:id", renameConnection);
 app.get("/api/connections/:id/secret", connectionSecret);
 app.put("/api/connections/:id/mapping", saveMapping);
 app.post(
