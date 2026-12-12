@@ -137,7 +137,7 @@ Replace `<subdomain>` with your workers.dev subdomain.
    - `SESSION_SECRET`: the output of `openssl rand -hex 32`
 5. **Install.** In Kit, Build tab > Preview > Install.
 6. **Tally.** On the settings page, add a form. Paste the webhook URL and signing secret it shows into Tally > Integrations > Webhooks. Send one test submission, reload the settings page, map the questions and save.
-7. **Nightly run (optional, GitHub).** Create an environment `live` with yourself as required reviewer. Environment secrets: `KIT_OBSERVER_API_KEY` (a separate Kit V4 API key), `T2K_CONNECTION_SECRET`, `T2K_TEST_EMAIL` (a real mailbox for plus-addressed test subscribers). Environment variables: `T2K_URL` (the Worker URL), `TALLY_FORM_URL`, `T2K_CONNECTION_ID`, `T2K_EXPECT_TAG`, and optionally `T2K_PROBE_SEQUENCE_ID`.
+7. **Nightly run (optional, GitHub).** Create an environment `live` with yourself as required reviewer. Environment secrets: `KIT_OBSERVER_API_KEY` (a separate Kit V4 API key), `T2K_CONNECTION_SECRET`, `T2K_TEST_EMAIL` (a real mailbox for plus-addressed test subscribers). Environment variables: `T2K_URL` (the Worker URL), `TALLY_FORM_URL`, `T2K_CONNECTION_ID`, `T2K_EXPECT_TAG`, `T2K_EMAIL_KEY` (the form's email question key, as shown in the mapping, e.g. `question_01pGKA`), and optionally `T2K_PROBE_SEQUENCE_ID`.
 
 ## Licence
 

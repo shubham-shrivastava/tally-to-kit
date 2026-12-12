@@ -13,6 +13,8 @@ export const live = {
   /** The connected Tally form used by the smoke test, and its signing secret. */
   connectionId: process.env.T2K_CONNECTION_ID ?? "",
   connectionSecret: process.env.T2K_CONNECTION_SECRET ?? "",
+  /** The form's real email question key (as in the mapping), so the signed submission matches it. */
+  emailKey: process.env.T2K_EMAIL_KEY ?? "",
   /** Real mailbox for plus-addressed test subscribers, e.g. me@example.com -> me+t2k-<run>@example.com */
   testEmail: process.env.T2K_TEST_EMAIL ?? "",
   /** Name of a Kit tag that form's mapping always adds. */
@@ -28,6 +30,7 @@ export const hasSmokeEnv = Boolean(
   live.kitObserverKey &&
   live.connectionId &&
   live.connectionSecret &&
+  live.emailKey &&
   live.testEmail,
 );
 export const hasProbeEnv = Boolean(live.kitObserverKey && live.testEmail);

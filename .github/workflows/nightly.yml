@@ -18,6 +18,7 @@ jobs:
       TALLY_FORM_URL: ${{ vars.TALLY_FORM_URL }}
       T2K_CONNECTION_ID: ${{ vars.T2K_CONNECTION_ID }}
       T2K_EXPECT_TAG: ${{ vars.T2K_EXPECT_TAG }}
+      T2K_EMAIL_KEY: ${{ vars.T2K_EMAIL_KEY }}
       T2K_PROBE_SEQUENCE_ID: ${{ vars.T2K_PROBE_SEQUENCE_ID }}
       KIT_OBSERVER_API_KEY: ${{ secrets.KIT_OBSERVER_API_KEY }}
       T2K_CONNECTION_SECRET: ${{ secrets.T2K_CONNECTION_SECRET }}
@@ -32,7 +33,9 @@ jobs:
       - name: Live suite (smoke and probes)
         run: npm run test:live
       - run: npx playwright install --with-deps chromium
+        if: ${{ !cancelled() }}
       - name: End-to-end (real Tally form)
+        if: ${{ !cancelled() }}
         run: npm run test:e2e
       - uses: actions/upload-artifact@v4
         if: failure()

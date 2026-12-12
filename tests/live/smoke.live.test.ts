@@ -23,8 +23,13 @@ describeIf(hasSmokeEnv)("live smoke", () => {
     const body = structuredClone(tally.body);
     body.eventId = crypto.randomUUID();
     body.data.submissionId = body.data.responseId = `smoke-${runId}`;
-    for (const f of body.data.fields as Array<{ type: string; value: unknown }>)
-      if (f.type === "INPUT_EMAIL") f.value = email;
+    for (const f of body.data.fields as Array<{
+      key: string;
+      type: string;
+      value: unknown;
+    }>)
+      if (f.type === "INPUT_EMAIL")
+        Object.assign(f, { key: live.emailKey, value: email });
     const raw = JSON.stringify(body);
 
     const res = await fetch(`${live.appUrl}/hooks/tally/${live.connectionId}`, {
