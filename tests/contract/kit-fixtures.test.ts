@@ -22,11 +22,23 @@ import listTags from "../fixtures/kit/list-tags.json";
 import listFields from "../fixtures/kit/list-custom-fields.json";
 import listSeq from "../fixtures/kit/list-sequences.json";
 import listForms from "../fixtures/kit/list-forms.json";
-import { KitApi, KitError, parseBulkTagFailures, parseSubscriber, parseWarnings, type KitResponse } from "../../src/core/kit-client";
-import { executePlan, type WritePlan } from "../../src/core/processor";
+import {
+  KitApi,
+  KitError,
+  parseBulkTagFailures,
+  parseSubscriber,
+  parseWarnings,
+  type KitResponse,
+} from "../../src/core/kit-client";
+import { executePlan } from "../../src/core/execute-plan";
+import type { WritePlan } from "../../src/core/mapping";
 
 type Fixture = { response: { status: number; body?: unknown; text?: string } };
-const asResponse = (f: Fixture): KitResponse => ({ status: f.response.status, text: f.response.text ?? JSON.stringify(f.response.body), json: f.response.body ?? null });
+const asResponse = (f: Fixture): KitResponse => ({
+  status: f.response.status,
+  text: f.response.text ?? JSON.stringify(f.response.body),
+  json: f.response.body ?? null,
+});
 
 /** Replays fixtures by route prefix, in order. Records the calls. */
 function replay(routes: Array<[RegExp, Fixture]>) {
@@ -48,16 +60,22 @@ const plan = (p: Partial<WritePlan> = {}): WritePlan => ({
   tagIds: [],
   sequenceId: null,
   formId: null,
-  state: null,
-  notes: [],
   ...p,
 });
 const opts = { staleSubscriberId: null, referrer: "https://tally.so/r/VwbNEw" };
 
 describe("parsers on documented shapes", () => {
   it("subscriber from create 201, upsert 200, update 200", () => {
-    expect(parseSubscriber(create201.response.body)).toMatchObject({ id: 24, state: "active", fields: { last_name: "Lamarr" } });
-    expect(parseSubscriber(upsert200.response.body)).toMatchObject({ id: 26, state: "inactive", fields: {} });
+    expect(parseSubscriber(create201.response.body)).toMatchObject({
+      id: 24,
+      state: "active",
+      fields: { last_name: "Lamarr" },
+    });
+    expect(parseSubscriber(upsert200.response.body)).toMatchObject({
+      id: 26,
+      state: "inactive",
+      fields: {},
+    });
     expect(parseSubscriber(update200.response.body)?.id).toBe(29);
   });
   it("warnings array", () => {
@@ -72,7 +90,10 @@ describe("parsers on documented shapes", () => {
     ]);
   });
   it("account plan object", () => {
-    expect(account.response.body.account.plan).toMatchObject({ plan_type: "creator", on_trial: false });
+    expect(account.response.body.account.plan).toMatchObject({
+      plan_type: "creator",
+      on_trial: false,
+    });
   });
 });
 
@@ -84,9 +105,26 @@ describe("processor against replayed fixtures", () => {
       [/^POST \/v4\/sequences\//, seq201],
       [/^POST \/v4\/forms\//, form201],
     ]);
-    const r = await executePlan(api, plan({ fields: [["last_name", "Lamarr"], ["birthday", "Feb 17"]], tagIds: [150], sequenceId: 119, formId: 36 }), opts);
+    const r = await executePlan(
+      api,
+      plan({
+        fields: [
+          ["last_name", "Lamarr"],
+          ["birthday", "Feb 17"],
+        ],
+        tagIds: [150],
+        sequenceId: 119,
+        formId: 36,
+      }),
+      opts,
+    );
     expect(r.subscriberId).toBe(24);
-    expect(calls).toEqual(["POST /v4/subscribers", "POST /v4/tags/150/subscribers/24", "POST /v4/sequences/119/subscribers/24", "POST /v4/forms/36/subscribers/24"]);
+    expect(calls).toEqual([
+      "POST /v4/subscribers",
+      "POST /v4/tags/150/subscribers/24",
+      "POST /v4/sequences/119/subscribers/24",
+      "POST /v4/forms/36/subscribers/24",
+    ]);
   });
 
   it("existing subscriber whose upsert echoes no fields (probe P2 'ignored' outcome): PUT follows", async () => {
@@ -103,12 +141,16 @@ describe("processor against replayed fixtures", () => {
       [/^POST \/v4\/subscribers$/, create201],
       [/^POST \/v4\/tags\//, tag200],
     ]);
-    await expect(executePlan(api, plan({ tagIds: [150] }), opts)).resolves.toMatchObject({ subscriberId: 24 });
+    await expect(
+      executePlan(api, plan({ tagIds: [150] }), opts),
+    ).resolves.toMatchObject({ subscriberId: 24 });
   });
 
   it("warnings on the upsert (probe P1 'schema' outcome) is MappingBroken, not green", async () => {
     const { api } = replay([[/^POST \/v4\/subscribers$/, createWarnings]]);
-    await expect(executePlan(api, plan({ fields: [["no_such_key", "x"]] }), opts)).rejects.toMatchObject({ cls: "MappingBroken" });
+    await expect(
+      executePlan(api, plan({ fields: [["no_such_key", "x"]] }), opts),
+    ).rejects.toMatchObject({ cls: "MappingBroken" });
   });
 
   it("422 on the upsert with an unknown field key (probe P1 'error' outcome) is MappingBroken", async () => {
@@ -116,7 +158,12 @@ describe("processor against replayed fixtures", () => {
       [/^POST \/v4\/subscribers$/, create422],
       [/^GET \/v4\/custom_fields/, listFields],
     ]);
-    await expect(executePlan(api, plan({ fields: [["no_such_key", "x"]] }), opts)).rejects.toMatchObject({ cls: "MappingBroken", detail: "custom_field:no_such_key" });
+    await expect(
+      executePlan(api, plan({ fields: [["no_such_key", "x"]] }), opts),
+    ).rejects.toMatchObject({
+      cls: "MappingBroken",
+      detail: "custom_field:no_such_key",
+    });
     expect(calls[1]).toMatch(/^GET \/v4\/custom_fields\?per_page=1000/);
   });
 
@@ -125,7 +172,9 @@ describe("processor against replayed fixtures", () => {
       [/^POST \/v4\/subscribers$/, create422],
       [/^GET \/v4\/custom_fields/, listFields],
     ]);
-    await expect(executePlan(api, plan({ fields: [["last_name", "x"]] }), opts)).rejects.toMatchObject({ cls: "Permanent" });
+    await expect(
+      executePlan(api, plan({ fields: [["last_name", "x"]] }), opts),
+    ).rejects.toMatchObject({ cls: "Permanent" });
   });
 
   it("404 on a tag is MappingBroken", async () => {
@@ -133,7 +182,9 @@ describe("processor against replayed fixtures", () => {
       [/^POST \/v4\/subscribers$/, create201],
       [/^POST \/v4\/tags\//, tag404],
     ]);
-    await expect(executePlan(api, plan({ tagIds: [999] }), opts)).rejects.toMatchObject({ cls: "MappingBroken", detail: "tag:999" });
+    await expect(
+      executePlan(api, plan({ tagIds: [999] }), opts),
+    ).rejects.toMatchObject({ cls: "MappingBroken", detail: "tag:999" });
   });
 
   it("bulk tag 200 with failures is MappingBroken (F20)", async () => {
@@ -141,7 +192,9 @@ describe("processor against replayed fixtures", () => {
       [/^POST \/v4\/subscribers$/, create201],
       [/^POST \/v4\/bulk\/tags\/subscribers$/, bulkFailures],
     ]);
-    await expect(executePlan(api, plan({ tagIds: [1, 2, 3, 4] }), opts)).rejects.toMatchObject({ cls: "MappingBroken" });
+    await expect(
+      executePlan(api, plan({ tagIds: [1, 2, 3, 4] }), opts),
+    ).rejects.toMatchObject({ cls: "MappingBroken" });
   });
 
   it("422 on an archived form is MappingBroken", async () => {
@@ -149,14 +202,21 @@ describe("processor against replayed fixtures", () => {
       [/^POST \/v4\/subscribers$/, create201],
       [/^POST \/v4\/forms\//, form422],
     ]);
-    await expect(executePlan(api, plan({ formId: 36 }), opts)).rejects.toMatchObject({ cls: "MappingBroken", detail: "form_unavailable:36" });
+    await expect(
+      executePlan(api, plan({ formId: 36 }), opts),
+    ).rejects.toMatchObject({
+      cls: "MappingBroken",
+      detail: "form_unavailable:36",
+    });
   });
 
   it("the form add always sends a referrer (schema marks it required)", async () => {
     const bodies: unknown[] = [];
     const api = new KitApi(async (method, path, body) => {
       bodies.push(body);
-      return asResponse(method === "POST" && path === "/v4/subscribers" ? create201 : form201);
+      return asResponse(
+        method === "POST" && path === "/v4/subscribers" ? create201 : form201,
+      );
     });
     await executePlan(api, plan({ formId: 36 }), opts);
     expect(bodies[1]).toEqual({ referrer: "https://tally.so/r/VwbNEw" });
@@ -169,10 +229,19 @@ describe("processor against replayed fixtures", () => {
       [/^GET \/v4\/sequences/, listSeq],
       [/^GET \/v4\/forms/, listForms],
     ]);
-    expect((await api.listAll("/v4/tags", "tags")).map((t) => t.name)).toEqual(["Tag B", "Tag A"]);
+    expect((await api.listAll("/v4/tags", "tags")).map((t) => t.name)).toEqual([
+      "Tag B",
+      "Tag A",
+    ]);
     expect([...(await api.listCustomFieldKeys())]).toEqual(["last_name"]);
-    expect((await api.listAll("/v4/sequences", "sequences"))[0]).toMatchObject({ id: 1, active: true });
-    expect((await api.listAll("/v4/forms", "forms"))[0]).toMatchObject({ id: 17, archived: false });
+    expect((await api.listAll("/v4/sequences", "sequences"))[0]).toMatchObject({
+      id: 1,
+      active: true,
+    });
+    expect((await api.listAll("/v4/forms", "forms"))[0]).toMatchObject({
+      id: 17,
+      archived: false,
+    });
   });
 
   it("KitError carries the class", () => {

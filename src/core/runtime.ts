@@ -14,7 +14,11 @@ interface RuntimeState {
   random: () => number;
 }
 
-const state: RuntimeState = { offsetMs: 0, manualAlarms: false, random: Math.random };
+const state: RuntimeState = {
+  offsetMs: 0,
+  manualAlarms: false,
+  random: Math.random,
+};
 
 export function now(): number {
   return Date.now() + state.offsetMs;

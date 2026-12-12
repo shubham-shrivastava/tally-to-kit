@@ -1,6 +1,6 @@
 // Tally to Kit: Cloudflare Worker configuration.
 // Secrets are never in this file. Set them with `wrangler secret put <NAME>`:
-//   KIT_CLIENT_ID, KIT_CLIENT_SECRET, TOKEN_KEK_V1, SESSION_SECRET, EMAIL_PEPPER
+//   KIT_CLIENT_ID, KIT_CLIENT_SECRET, TOKEN_KEK, SESSION_SECRET, EMAIL_PEPPER
 //   (staging also: CI_RUN_TOKEN)
 {
   "$schema": "node_modules/wrangler/config-schema.json",
@@ -13,7 +13,7 @@
     "PUBLIC_URL": "https://tally-to-kit.<subdomain>.workers.dev",
     "KIT_API_BASE": "https://api.kit.com",
     "KIT_TIMEOUT_MS": "15000",
-    "TEST_HOOKS": "0"
+    "TEST_HOOKS": "0",
   },
   "d1_databases": [
     {
@@ -21,10 +21,12 @@
       "database_name": "tally-to-kit",
       // Replace with the id printed by `wrangler d1 create tally-to-kit`.
       "database_id": "00000000-0000-0000-0000-000000000000",
-      "migrations_dir": "migrations"
-    }
+      "migrations_dir": "migrations",
+    },
   ],
-  "durable_objects": { "bindings": [{ "name": "ACCOUNT_DO", "class_name": "AccountDO" }] },
+  "durable_objects": {
+    "bindings": [{ "name": "ACCOUNT_DO", "class_name": "AccountDO" }],
+  },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["AccountDO"] }],
   "triggers": { "crons": ["* * * * *"] },
   "env": {
@@ -34,18 +36,20 @@
         "PUBLIC_URL": "https://tally-to-kit-staging.<subdomain>.workers.dev",
         "KIT_API_BASE": "https://api.kit.com",
         "KIT_TIMEOUT_MS": "15000",
-        "TEST_HOOKS": "1"
+        "TEST_HOOKS": "1",
       },
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "tally-to-kit-staging",
           "database_id": "00000000-0000-0000-0000-000000000001",
-          "migrations_dir": "migrations"
-        }
+          "migrations_dir": "migrations",
+        },
       ],
-      "durable_objects": { "bindings": [{ "name": "ACCOUNT_DO", "class_name": "AccountDO" }] },
-      "triggers": { "crons": ["* * * * *"] }
-    }
-  }
+      "durable_objects": {
+        "bindings": [{ "name": "ACCOUNT_DO", "class_name": "AccountDO" }],
+      },
+      "triggers": { "crons": ["* * * * *"] },
+    },
+  },
 }

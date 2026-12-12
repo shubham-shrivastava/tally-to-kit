@@ -27,16 +27,6 @@ export interface NormalizedSubmission {
   fields: SourceField[];
 }
 
-export type VerifyResult = { ok: true } | { ok: false; reason: "missing_signature" | "bad_signature" | "no_secret" };
-
 export type ParseResult =
   | { ok: true; submission: NormalizedSubmission }
   | { ok: false; reason: string };
-
-export interface SourceAdapter {
-  name: string;
-  verify(rawBody: Uint8Array, headers: Headers, secret: string | null, requireSignature: boolean): Promise<VerifyResult>;
-  parse(rawBody: Uint8Array): ParseResult;
-  /** Field types the mapping page offers for each Kit target. */
-  supportedTypes: ReadonlySet<string>;
-}

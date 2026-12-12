@@ -11,7 +11,9 @@ import { accountStub } from "./routes/kit-oauth";
 export const PURGE_DONE_AFTER_MS = 7 * 24 * 3600_000;
 export const PURGE_FAILED_AFTER_MS = 30 * 24 * 3600_000;
 
-export async function sweep(env: Env): Promise<{ nudged: number; rechecked: number; purged: number }> {
+export async function sweep(
+  env: Env,
+): Promise<{ nudged: number; rechecked: number; purged: number }> {
   const t = now();
   const due = await env.DB.prepare(
     `SELECT DISTINCT account_id FROM inbox
@@ -30,7 +32,11 @@ export async function sweep(env: Env): Promise<{ nudged: number; rechecked: numb
     }
   }
 
-  const lapsed = await env.DB.prepare("SELECT id FROM accounts WHERE status = 'plan_lapsed' AND next_recheck_at <= ? LIMIT 5").bind(t).all<{ id: number }>();
+  const lapsed = await env.DB.prepare(
+    "SELECT id FROM accounts WHERE status = 'plan_lapsed' AND next_recheck_at <= ? LIMIT 5",
+  )
+    .bind(t)
+    .all<{ id: number }>();
   let rechecked = 0;
   for (const a of lapsed.results ?? []) {
     try {
@@ -47,8 +53,14 @@ export async function sweep(env: Env): Promise<{ nudged: number; rechecked: numb
   )
     .bind(t - PURGE_DONE_AFTER_MS, t - PURGE_FAILED_AFTER_MS)
     .run();
-  await env.DB.prepare("DELETE FROM seen_kit_events WHERE received_at < ?").bind(t - 30 * 24 * 3600_000).run();
+  await env.DB.prepare("DELETE FROM seen_kit_events WHERE received_at < ?")
+    .bind(t - 30 * 24 * 3600_000)
+    .run();
   const purged = purge.meta?.changes ?? 0;
-  if (nudged || rechecked || purged) log("info", "sweep", { count: nudged, reason: `rechecked:${rechecked} purged:${purged}` });
+  if (nudged || rechecked || purged)
+    log("info", "sweep", {
+      count: nudged,
+      reason: `rechecked:${rechecked} purged:${purged}`,
+    });
   return { nudged, rechecked, purged };
 }

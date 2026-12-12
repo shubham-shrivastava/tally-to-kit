@@ -1,112 +1,164 @@
 /**
- * POST /hooks/tally/:connectionId (build plan 3.4).
+ * POST /hooks/tally/:connectionId
  *
  * Persist first, answer fast, do the Kit work later in the account's Durable
  * Object. Tally counts a delivery as failed unless it gets a 2xx within 10 s.
  */
-import type { Env } from "../env";
-import { keyringFromEnv, open, seal, sha256Hex } from "../core/crypto";
+import { open, seal, sha256Hex } from "../core/crypto";
 import { addEvent, getConnection } from "../core/db";
-import { BodyTooLarge, readBodyCapped, text } from "../core/http";
 import { log } from "../core/log";
 import { now } from "../core/runtime";
+import type { Ctx } from "../core/session";
 import { canonicalContent, parseTally } from "../sources/tally/parse";
 import { verifyTallySignature } from "../sources/tally/verify";
+import type { NormalizedSubmission } from "../sources/types";
 import { accountStub } from "./kit-oauth";
 
+/** Body cap, applied with Hono's bodyLimit middleware in index.ts. */
 export const MAX_BODY_BYTES = 256 * 1024;
 
-export async function tallyWebhook(req: Request, env: Env, _ctx: ExecutionContext, params: Record<string, string>): Promise<Response> {
-  const route = "/hooks/tally";
-  const connectionId = params.connectionId ?? "";
-  const connection = await getConnection(env.DB, connectionId);
-  // Unknown or deleted: 404. Tally documents no status that stops its retries.
-  if (!connection || connection.status === "deleted") return text("Not found", 404);
+export async function tallyWebhook(c: Ctx): Promise<Response> {
+  const connection = await getConnection(
+    c.env.DB,
+    c.req.param("connectionId") ?? "",
+  );
+  // Unknown connection: 404. Tally documents no status that stops its retries.
+  if (!connection) return c.text("Not found", 404);
+  const ids = {
+    account_id: connection.account_id,
+    connection_id: connection.id,
+  };
 
-  let raw: Uint8Array;
-  try {
-    raw = await readBodyCapped(req, MAX_BODY_BYTES);
-  } catch (e) {
-    if (e instanceof BodyTooLarge) {
-      log("warn", "body_too_large", { route, connection_id: connectionId });
-      return text("Payload too large", 413);
-    }
-    throw e;
+  const raw = new Uint8Array(await c.req.arrayBuffer());
+  const secret = await open(
+    c.env.TOKEN_KEK,
+    connection.signing_secret_enc,
+    `signing:${connection.id}`,
+  );
+  if (
+    !(await verifyTallySignature(raw, c.req.header("Tally-Signature"), secret))
+  ) {
+    log("warn", "signature_rejected", ids);
+    return c.text("Invalid signature", 401);
   }
-
-  const ring = keyringFromEnv(env);
-  const secret = connection.signing_secret_enc ? await open(ring, connection.signing_secret_enc, `signing:${connection.id}`) : null;
-  const verified = await verifyTallySignature(raw, req.headers, secret, connection.require_signature === 1);
-  if (!verified.ok) {
-    log("warn", "signature_rejected", { route, connection_id: connectionId, reason: verified.reason });
-    return text("Invalid signature", 401);
-  }
-
   const parsed = parseTally(raw);
   if (!parsed.ok) {
-    log("warn", "payload_rejected", { route, connection_id: connectionId, reason: parsed.reason });
-    return text(`Bad payload: ${parsed.reason}`, 400);
+    log("warn", "payload_rejected", { ...ids, reason: parsed.reason });
+    return c.text(`Bad payload: ${parsed.reason}`, 400);
   }
-  const sub = parsed.submission;
-  const at = now();
-  const contentHash = await sha256Hex(canonicalContent(sub));
-  const rawText = new TextDecoder().decode(raw);
-  const payloadEnc = await seal(ring, rawText, `${connection.id}:${sub.submissionId}`);
-  const occurredAt = sub.occurredAt || at;
-  const runId = env.TEST_HOOKS === "1" ? testRunId(sub.fields) : null;
-  const ids = { account_id: connection.account_id, connection_id: connection.id, submission_id: sub.submissionId };
 
   try {
-    const ins = await env.DB.prepare(
+    const kind = await storeSubmission(
+      c,
+      connection.id,
+      connection.account_id,
+      parsed.submission,
+      raw,
+    );
+    log("info", kind, {
+      ...ids,
+      submission_id: parsed.submission.submissionId,
+    });
+    if (kind === "duplicate_delivery") return c.text("OK (duplicate)", 200);
+  } catch {
+    // D1 failed: 500 so Tally retries; nothing was half-written (F19).
+    log("error", "inbox_write_failed", ids);
+    return c.text("Temporarily unavailable", 500);
+  }
+
+  // The row is durable. If this nudge is lost, the cron sweeper picks it up (F17).
+  try {
+    await accountStub(c.env, connection.account_id).enqueue(
+      connection.account_id,
+    );
+  } catch {
+    log("warn", "enqueue_failed", ids);
+  }
+  return c.text("OK", 200);
+}
+
+type StoreResult = "received" | "duplicate_delivery" | "update_delivery";
+
+/**
+ * Inserts the inbox row, deduped on (connection, submissionId). Same answers
+ * again: a duplicate. Different answers: an edit, which is processed again.
+ */
+async function storeSubmission(
+  c: Ctx,
+  connectionId: string,
+  accountId: number,
+  sub: NormalizedSubmission,
+  raw: Uint8Array,
+): Promise<StoreResult> {
+  const db = c.env.DB;
+  const at = now();
+  const hash = await sha256Hex(canonicalContent(sub));
+  const payload = await seal(
+    c.env.TOKEN_KEK,
+    new TextDecoder().decode(raw),
+    `${connectionId}:${sub.submissionId}`,
+  );
+  const runId = c.env.TEST_HOOKS === "1" ? testRunId(sub) : null;
+  const ids = {
+    ts: at,
+    account_id: accountId,
+    connection_id: connectionId,
+    submission_id: sub.submissionId,
+  };
+
+  const inserted = await db
+    .prepare(
       `INSERT INTO inbox (connection_id, submission_id, account_id, event_id, content_hash, occurred_at, received_at, payload_enc, status, next_attempt_at, test_run_id)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
        ON CONFLICT (connection_id, submission_id) DO NOTHING`,
     )
-      .bind(connection.id, sub.submissionId, connection.account_id, sub.eventId, contentHash, occurredAt, at, payloadEnc, at, runId)
-      .run();
-
-    if ((ins.meta?.changes ?? 0) === 0) {
-      const existing = await env.DB.prepare("SELECT content_hash FROM inbox WHERE connection_id = ? AND submission_id = ?")
-        .bind(connection.id, sub.submissionId)
-        .first<{ content_hash: string }>();
-      if (existing?.content_hash === contentHash) {
-        log("info", "duplicate_delivery", { route, ...ids });
-        await addEvent(env.DB, { ts: at, kind: "duplicate_delivery", ...ids });
-        return text("OK (duplicate)", 200);
-      }
-      // Same submission, new answers: an edit.
-      // TODO(probe T3): confirm whether editing a Tally response re-fires the
-      // webhook. If it does, this path re-applies fields and additive tags.
-      await env.DB.prepare(
-        `UPDATE inbox SET content_hash = ?, payload_enc = ?, content_version = content_version + 1, event_id = ?,
-           status = 'pending', park_reason = NULL, next_attempt_at = ?, attempts = 0, first_attempt_at = NULL
-         WHERE connection_id = ? AND submission_id = ?`,
-      )
-        .bind(contentHash, payloadEnc, sub.eventId, at, connection.id, sub.submissionId)
-        .run();
-      log("info", "update_delivery", { route, ...ids });
-      await addEvent(env.DB, { ts: at, kind: "update_delivery", ...ids });
-    } else {
-      log("info", "received", { route, ...ids });
-      await addEvent(env.DB, { ts: at, kind: "received", ...ids });
-    }
-  } catch (e) {
-    // D1 failed: answer 500 so Tally retries; nothing was half-written (F19).
-    log("error", "inbox_write_failed", { route, ...ids, reason: e instanceof Error ? e.name : "unknown" });
-    return text("Temporarily unavailable", 500);
+    .bind(
+      connectionId,
+      sub.submissionId,
+      accountId,
+      sub.eventId,
+      hash,
+      sub.occurredAt || at,
+      at,
+      payload,
+      at,
+      runId,
+    )
+    .run();
+  if (inserted.meta.changes > 0) {
+    await addEvent(db, { ...ids, kind: "received" });
+    return "received";
   }
 
-  // The row is durable; if this nudge is lost the cron sweeper picks the row up (F17).
-  try {
-    await accountStub(env, connection.account_id).enqueue(connection.account_id);
-  } catch {
-    log("warn", "enqueue_failed", { route, ...ids });
+  const existing = await db
+    .prepare(
+      "SELECT content_hash FROM inbox WHERE connection_id = ? AND submission_id = ?",
+    )
+    .bind(connectionId, sub.submissionId)
+    .first<{ content_hash: string }>();
+  if (existing?.content_hash === hash) {
+    await addEvent(db, { ...ids, kind: "duplicate_delivery" });
+    return "duplicate_delivery";
   }
-  return text("OK", 200);
+  // TODO(probe T3): confirm whether editing a Tally response re-fires the webhook.
+  await db
+    .prepare(
+      `UPDATE inbox SET content_hash = ?, payload_enc = ?, content_version = content_version + 1, event_id = ?,
+         status = 'pending', park_reason = NULL, next_attempt_at = ?, attempts = 0, first_attempt_at = NULL
+       WHERE connection_id = ? AND submission_id = ?`,
+    )
+    .bind(hash, payload, sub.eventId, at, connectionId, sub.submissionId)
+    .run();
+  await addEvent(db, { ...ids, kind: "update_delivery" });
+  return "update_delivery";
 }
 
 /** Staging only: the nightly end-to-end run tags its submission with a hidden field `run_id`. */
-function testRunId(fields: Array<{ type: string; label: string; value: unknown }>): string | null {
-  const f = fields.find((x) => x.type === "HIDDEN_FIELDS" && x.label === "run_id");
-  return typeof f?.value === "string" && /^[A-Za-z0-9_.-]{1,80}$/.test(f.value) ? f.value : null;
+function testRunId(sub: NormalizedSubmission): string | null {
+  const value = sub.fields.find(
+    (f) => f.type === "HIDDEN_FIELDS" && f.label === "run_id",
+  )?.value;
+  return typeof value === "string" && /^[\w.-]{1,80}$/.test(value)
+    ? value
+    : null;
 }

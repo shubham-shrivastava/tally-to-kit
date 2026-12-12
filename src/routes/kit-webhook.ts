@@ -1,119 +1,150 @@
 /**
- * POST /hooks/kit/:accountId: Kit Webhooks 2.0 receiver (build plan 1.7).
+ * POST /hooks/kit/:accountId: Kit Webhooks 2.0 receiver.
  * Marks a connection mapping_broken as soon as Kit says a mapped tag, custom
  * field or sequence was deleted or disabled.
  */
-import type { Env } from "../env";
-import { hex, hmacSha256, keyringFromEnv, open, timingSafeEqualStr } from "../core/crypto";
-import { BodyTooLarge, readBodyCapped, text } from "../core/http";
+import { hmacHex, open, safeEqual } from "../core/crypto";
 import { log } from "../core/log";
-import { referencedResources, type Mapping } from "../core/mapping";
+import {
+  MappingSchema,
+  referencedResources,
+  type Mapping,
+} from "../core/mapping";
 import { now } from "../core/runtime";
+import type { Ctx } from "../core/session";
 
-export const KIT_SIGNATURE_TOLERANCE_SEC = 300;
+const TOLERANCE_SEC = 300;
 
 /**
- * X-Kit-Signature: t=<unix>,v1=<hex>[,v1=<hex>]. v1 = HMAC-SHA256 of
- * "{t}.{raw body}" with the endpoint secret, hex. Any v1 may match (secret
- * rotation). Stale t is rejected. https://developers.kit.com/webhooks/verifying-signatures.md
+ * X-Kit-Signature: t=<unix>,v1=<hex>[,v1=<hex>], v1 = HMAC-SHA256 of
+ * "{t}.{raw body}". Any v1 may match (secret rotation); a stale t is
+ * rejected. https://developers.kit.com/webhooks/verifying-signatures.md
  */
-export async function verifyKitSignature(raw: Uint8Array, header: string | null, secret: string, nowSec: number): Promise<boolean> {
-  if (!header) return false;
-  const parts = header.split(",").map((p) => p.trim());
-  const t = parts.find((p) => p.startsWith("t="))?.slice(2);
-  if (!t || !/^\d+$/.test(t) || Math.abs(nowSec - Number(t)) > KIT_SIGNATURE_TOLERANCE_SEC) return false;
-  const signed = new Uint8Array(t.length + 1 + raw.length);
-  signed.set(new TextEncoder().encode(`${t}.`), 0);
-  signed.set(raw, t.length + 1);
-  const expected = hex(await hmacSha256(secret, signed));
-  let ok = false;
-  for (const p of parts) {
-    if (p.startsWith("v1=") && timingSafeEqualStr(p.slice(3).toLowerCase(), expected)) ok = true;
-  }
-  return ok;
+export async function verifyKitSignature(
+  raw: Uint8Array,
+  header: string | undefined,
+  secret: string,
+  nowSec: number,
+): Promise<boolean> {
+  const parts = (header ?? "").split(",").map((p) => p.trim());
+  const t = parts.find((p) => p.startsWith("t="))?.slice(2) ?? "";
+  if (!/^\d+$/.test(t) || Math.abs(nowSec - Number(t)) > TOLERANCE_SEC)
+    return false;
+  const signed = new Uint8Array([...new TextEncoder().encode(`${t}.`), ...raw]);
+  const expected = await hmacHex(secret, signed);
+  return parts.some(
+    (p) => p.startsWith("v1=") && safeEqual(p.slice(3).toLowerCase(), expected),
+  );
 }
 
 interface KitEvent {
   id: string;
   type: string;
-  data: Record<string, unknown>;
+  data?: Record<string, { id?: number; key?: string } | undefined>;
 }
 
-export async function kitWebhook(req: Request, env: Env, _ctx: ExecutionContext, params: Record<string, string>): Promise<Response> {
-  const accountId = Number(params.accountId);
-  if (!Number.isInteger(accountId)) return text("Not found", 404);
-  const acct = await env.DB.prepare("SELECT kit_webhook_secret_enc FROM accounts WHERE id = ?").bind(accountId).first<{ kit_webhook_secret_enc: string | null }>();
-  if (!acct?.kit_webhook_secret_enc) return text("Not found", 404);
+export async function kitWebhook(c: Ctx): Promise<Response> {
+  const accountId = Number(c.req.param("accountId"));
+  const account = await c.env.DB.prepare(
+    "SELECT kit_webhook_secret_enc FROM accounts WHERE id = ?",
+  )
+    .bind(accountId)
+    .first<{ kit_webhook_secret_enc: string | null }>();
+  if (!account?.kit_webhook_secret_enc) return c.text("Not found", 404);
 
-  let raw: Uint8Array;
-  try {
-    raw = await readBodyCapped(req, 2 * 1024 * 1024);
-  } catch (e) {
-    if (e instanceof BodyTooLarge) return text("Payload too large", 413);
-    throw e;
+  const raw = new Uint8Array(await c.req.arrayBuffer());
+  const secret = await open(
+    c.env.TOKEN_KEK,
+    account.kit_webhook_secret_enc,
+    `kitwebhook:${accountId}`,
+  );
+  if (
+    !(await verifyKitSignature(
+      raw,
+      c.req.header("X-Kit-Signature"),
+      secret,
+      Math.floor(now() / 1000),
+    ))
+  ) {
+    log("warn", "kit_signature_rejected", { account_id: accountId });
+    return c.text("Invalid signature", 401);
   }
-  const secret = await open(keyringFromEnv(env), acct.kit_webhook_secret_enc, `kitwebhook:${accountId}`);
-  if (!(await verifyKitSignature(raw, req.headers.get("X-Kit-Signature"), secret, Math.floor(now() / 1000)))) {
-    log("warn", "kit_signature_rejected", { route: "/hooks/kit", account_id: accountId });
-    return text("Invalid signature", 401);
-  }
-  let body: { events?: unknown };
+  let events: KitEvent[];
   try {
-    body = JSON.parse(new TextDecoder().decode(raw));
+    events = (
+      JSON.parse(new TextDecoder().decode(raw)) as { events: KitEvent[] }
+    ).events;
   } catch {
-    return text("Bad payload", 400);
+    return c.text("Bad payload", 400);
   }
-  const events = Array.isArray(body.events) ? (body.events as KitEvent[]) : [];
-  let handled = 0;
-  for (const ev of events) {
-    if (typeof ev?.id !== "string" || typeof ev.type !== "string") continue;
-    // Dedupe on the event's UUID id, never on delivery_id (retries reuse it,
-    // and two endpoints on one URL send the same event ids).
-    const ins = await env.DB.prepare("INSERT INTO seen_kit_events (event_id, received_at) VALUES (?, ?) ON CONFLICT (event_id) DO NOTHING")
-      .bind(ev.id, now())
-      .run();
-    if ((ins.meta?.changes ?? 0) === 0) {
-      log("info", "kit_event_duplicate", { account_id: accountId });
-      continue;
-    }
-    handled += await applyKitEvent(env, accountId, ev);
+  for (const event of events) {
+    if (await isNewEvent(c, event.id))
+      await markBrokenMappings(c, accountId, event);
   }
-  return text(`OK ${handled}`, 200);
+  return c.text("OK", 200);
 }
 
-async function applyKitEvent(env: Env, accountId: number, ev: KitEvent): Promise<number> {
-  let match: (m: Mapping) => boolean;
-  let reason: string;
-  const d = ev.data ?? {};
-  if (ev.type === "tag.deleted") {
-    const id = (d.tag as { id?: number } | undefined)?.id;
-    if (typeof id !== "number") return 0;
-    match = (m) => referencedResources(m).tagIds.includes(id);
-    reason = `tag_deleted:${id}`;
-  } else if (ev.type === "custom_field.deleted") {
-    const key = (d.custom_field as { key?: string } | undefined)?.key;
-    if (typeof key !== "string") return 0;
-    match = (m) => referencedResources(m).fieldKeys.includes(key);
-    reason = `custom_field_deleted:${key}`;
-  } else if (ev.type === "sequence.deleted" || ev.type === "sequence.disabled") {
-    const id = (d.sequence as { id?: number } | undefined)?.id;
-    if (typeof id !== "number") return 0;
-    match = (m) => referencedResources(m).sequenceId === id;
-    reason = `${ev.type.replace(".", "_")}:${id}`;
-  } else {
-    return 0;
+/** Dedupe on each event's UUID id, never on delivery_id (retries reuse it). */
+async function isNewEvent(c: Ctx, eventId: string): Promise<boolean> {
+  const res = await c.env.DB.prepare(
+    "INSERT INTO seen_kit_events (event_id, received_at) VALUES (?, ?) ON CONFLICT (event_id) DO NOTHING",
+  )
+    .bind(eventId, now())
+    .run();
+  return res.meta.changes > 0;
+}
+
+/** Which mappings a resource event breaks, as a matcher plus the reason shown to the creator. */
+function brokenBy(
+  event: KitEvent,
+): { matches: (m: Mapping) => boolean; reason: string } | null {
+  const tagId = event.data?.tag?.id;
+  const fieldKey = event.data?.custom_field?.key;
+  const sequenceId = event.data?.sequence?.id;
+  if (event.type === "tag.deleted" && tagId)
+    return {
+      matches: (m) => referencedResources(m).tagIds.includes(tagId),
+      reason: `tag_deleted:${tagId}`,
+    };
+  if (event.type === "custom_field.deleted" && fieldKey)
+    return {
+      matches: (m) => referencedResources(m).fieldKeys.includes(fieldKey),
+      reason: `custom_field_deleted:${fieldKey}`,
+    };
+  if (
+    (event.type === "sequence.deleted" || event.type === "sequence.disabled") &&
+    sequenceId
+  ) {
+    return {
+      matches: (m) => m.sequenceId === sequenceId,
+      reason: `${event.type.replace(".", "_")}:${sequenceId}`,
+    };
   }
-  const rows = await env.DB.prepare(
-    "SELECT c.id AS id, m.json AS json FROM connections c JOIN mappings m ON m.connection_id = c.id WHERE c.account_id = ? AND c.status != 'deleted'",
+  return null;
+}
+
+async function markBrokenMappings(
+  c: Ctx,
+  accountId: number,
+  event: KitEvent,
+): Promise<void> {
+  const rule = brokenBy(event);
+  if (!rule) return;
+  const rows = await c.env.DB.prepare(
+    "SELECT c.id, m.json FROM connections c JOIN mappings m ON m.connection_id = c.id WHERE c.account_id = ?",
   )
     .bind(accountId)
     .all<{ id: string; json: string }>();
-  let n = 0;
-  for (const r of rows.results ?? []) {
-    if (!match(JSON.parse(r.json) as Mapping)) continue;
-    await env.DB.prepare("UPDATE connections SET status = 'mapping_broken', status_reason = ? WHERE id = ?").bind(reason, r.id).run();
-    log("warn", "mapping_broken_by_kit_event", { account_id: accountId, connection_id: r.id, reason: reason.split(":")[0] });
-    n++;
+  for (const row of rows.results) {
+    if (!rule.matches(MappingSchema.parse(JSON.parse(row.json)))) continue;
+    await c.env.DB.prepare(
+      "UPDATE connections SET status = 'mapping_broken', status_reason = ? WHERE id = ?",
+    )
+      .bind(rule.reason, row.id)
+      .run();
+    log("warn", "mapping_broken_by_kit_event", {
+      account_id: accountId,
+      connection_id: row.id,
+    });
   }
-  return n;
 }

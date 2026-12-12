@@ -1,206 +1,251 @@
 /**
- * The creator's mapping page (Kit "App settings URL") and its JSON API
- * (build plan 3.8). Server-rendered shell, one small same-origin script.
+ * The creator's mapping page (Kit "App settings URL") and its JSON API.
+ * Every /api route runs behind requireSession, so c.var.accountId is the
+ * signed-in Kit account.
  */
-import type { Env } from "../env";
-import { keyringFromEnv, open, randomId, randomSecret, seal } from "../core/crypto";
-import { addEvent, getConnection, getMapping, unparkConnectionRows, type ConnectionRow } from "../core/db";
-import { json, readSession, sameOrigin, text, type Session } from "../core/http";
+import { open, randomToken, seal } from "../core/crypto";
+import {
+  addEvent,
+  getConnection,
+  getMapping,
+  unparkConnectionRows,
+} from "../core/db";
 import { log } from "../core/log";
-import { CHOICE_TYPES, UNSUPPORTED_TYPES, referencedResources, validateMappingShape } from "../core/mapping";
+import {
+  CHOICE_TYPES,
+  MappingSchema,
+  UNSUPPORTED_TYPES,
+  referencedResources,
+  type Mapping,
+} from "../core/mapping";
 import { now } from "../core/runtime";
+import { readSession, type Ctx } from "../core/session";
 import type { KitResources } from "../do/account";
 import { isPerOptionCheckboxEntry, parseTally } from "../sources/tally/parse";
 import { escapeHtml, page } from "../ui/page";
 import { accountStub } from "./kit-oauth";
 
-type Authed = (req: Request, env: Env, session: Session, params: Record<string, string>) => Promise<Response>;
-
-/** Session required; writes must also be same-origin. */
-export function authed(fn: Authed) {
-  return async (req: Request, env: Env, _ctx: ExecutionContext, params: Record<string, string>): Promise<Response> => {
-    if (req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req, env.PUBLIC_URL)) return text("Forbidden", 403);
-    const session = await readSession(req, env.SESSION_SECRET);
-    if (!session) return json({ error: "sign_in_required" }, 401);
-    return fn(req, env, session, params);
-  };
-}
-
-export async function settingsPage(req: Request, env: Env): Promise<Response> {
-  const session = await readSession(req, env.SESSION_SECRET);
-  if (!session) {
+export async function settingsPage(c: Ctx): Promise<Response> {
+  if (!(await readSession(c))) {
     return page(
       "Sign in",
       `<p>Tally to Kit turns every Tally form submission into a Kit subscriber, with tags and custom fields, exactly once.</p>
 <p><a class="button" href="/login">Sign in with Kit</a></p>`,
     );
   }
-  const installed = new URL(req.url).searchParams.get("installed") === "1";
+  const notice =
+    c.req.query("installed") === "1"
+      ? '<p class="notice">Connected to Kit. Add a Tally form below.</p>'
+      : "";
   return page(
     "Settings",
-    `${installed ? '<p class="notice">Connected to Kit. Add a Tally form below.</p>' : ""}
-<div id="app" data-public-url="${escapeHtml(env.PUBLIC_URL)}"><p>Loading...</p></div>`,
+    `${notice}<div id="app" data-public-url="${escapeHtml(c.env.PUBLIC_URL)}"><p>Loading...</p></div>`,
     200,
     ["/settings.js"],
   );
 }
 
-async function ownedConnection(env: Env, session: Session, id: string): Promise<ConnectionRow | null> {
-  const c = await getConnection(env.DB, id);
-  return c && c.account_id === session.a && c.status !== "deleted" ? c : null;
+async function ownedConnection(c: Ctx) {
+  const connection = await getConnection(c.env.DB, c.req.param("id") ?? "");
+  return connection?.account_id === c.var.accountId ? connection : null;
 }
 
-export const me = authed(async (_req, env, session) => {
-  const account = await env.DB.prepare(
-    "SELECT id, name, plan_type, on_trial, trial_lapse_date, status, status_reason, kit_webhook_endpoint_id FROM accounts WHERE id = ?",
-  )
-    .bind(session.a)
-    .first<Record<string, unknown>>();
-  if (!account) return json({ error: "sign_in_required" }, 401);
-  const conns = await env.DB.prepare(
-    "SELECT c.id, c.name, c.status, c.status_reason, c.require_signature, c.created_at, m.version AS mapping_version, m.json AS mapping_json FROM connections c LEFT JOIN mappings m ON m.connection_id = c.id WHERE c.account_id = ? AND c.status != 'deleted' ORDER BY c.created_at",
-  )
-    .bind(session.a)
-    .all<Record<string, unknown>>();
-  const recent = await env.DB.prepare(
-    "SELECT connection_id, submission_id, status, park_reason, outcome, attempts, received_at, done_at, next_attempt_at FROM inbox WHERE account_id = ? ORDER BY received_at DESC LIMIT 50",
-  )
-    .bind(session.a)
-    .all<Record<string, unknown>>();
-  return json({
-    account: { ...account, kit_webhooks: account.kit_webhook_endpoint_id != null },
-    connections: (conns.results ?? []).map((c) => ({
-      id: c.id,
-      name: c.name,
-      status: c.status,
-      status_reason: c.status_reason,
-      require_signature: c.require_signature === 1,
-      webhook_url: `${env.PUBLIC_URL}/hooks/tally/${c.id}`,
-      mapping: c.mapping_json ? { version: c.mapping_version, ...JSON.parse(c.mapping_json as string) } : null,
+const webhookUrl = (c: Ctx, connectionId: string) =>
+  `${c.env.PUBLIC_URL}/hooks/tally/${connectionId}`;
+
+export async function me(c: Ctx): Promise<Response> {
+  const db = c.env.DB;
+  const account = await db
+    .prepare(
+      "SELECT id, name, plan_type, on_trial, trial_lapse_date, status, status_reason, kit_webhook_endpoint_id IS NOT NULL AS kit_webhooks FROM accounts WHERE id = ?",
+    )
+    .bind(c.var.accountId)
+    .first();
+  const connections = await db
+    .prepare(
+      "SELECT c.id, c.name, c.status, c.status_reason, m.version, m.json FROM connections c LEFT JOIN mappings m ON m.connection_id = c.id WHERE c.account_id = ? ORDER BY c.created_at",
+    )
+    .bind(c.var.accountId)
+    .all<{
+      id: string;
+      name: string;
+      status: string;
+      status_reason: string | null;
+      version: number | null;
+      json: string | null;
+    }>();
+  const recent = await db
+    .prepare(
+      "SELECT connection_id, submission_id, status, park_reason, outcome, attempts, received_at FROM inbox WHERE account_id = ? ORDER BY received_at DESC LIMIT 50",
+    )
+    .bind(c.var.accountId)
+    .all();
+  return c.json({
+    account,
+    connections: connections.results.map(({ json, version, ...conn }) => ({
+      ...conn,
+      webhook_url: webhookUrl(c, conn.id),
+      mapping: json ? { version, ...(JSON.parse(json) as Mapping) } : null,
     })),
-    recent: recent.results ?? [],
+    recent: recent.results,
   });
-});
+}
 
-export const createConnection = authed(async (req, env, session) => {
-  const body = (await req.json().catch(() => ({}))) as { name?: unknown };
-  const name = typeof body.name === "string" && body.name.trim() ? body.name.trim().slice(0, 80) : "Tally form";
-  const id = randomId(16); // 128 bits; part of the webhook URL
-  const secret = randomSecret(32);
-  const enc = await seal(keyringFromEnv(env), secret, `signing:${id}`);
-  await env.DB.prepare("INSERT INTO connections (id, account_id, source, name, signing_secret_enc, require_signature, status, created_at) VALUES (?, ?, 'tally', ?, ?, 1, 'active', ?)")
-    .bind(id, session.a, name, enc, now())
-    .run();
-  log("info", "connection_created", { account_id: session.a, connection_id: id });
-  return json({ id, name, webhook_url: `${env.PUBLIC_URL}/hooks/tally/${id}`, signing_secret: secret }, 201);
-});
-
-export const connectionSecret = authed(async (_req, env, session, params) => {
-  const c = await ownedConnection(env, session, params.id ?? "");
-  if (!c || !c.signing_secret_enc) return json({ error: "not_found" }, 404);
-  return json({ signing_secret: await open(keyringFromEnv(env), c.signing_secret_enc, `signing:${c.id}`) });
-});
-
-export const deleteConnection = authed(async (_req, env, session, params) => {
-  const c = await ownedConnection(env, session, params.id ?? "");
-  if (!c) return json({ error: "not_found" }, 404);
-  await env.DB.prepare("UPDATE connections SET status = 'deleted' WHERE id = ?").bind(c.id).run();
-  return json({ ok: true });
-});
-
-/** Fields of the newest submission, so a creator can map without a Tally API key (connection mode A). */
-export const connectionFields = authed(async (_req, env, session, params) => {
-  const c = await ownedConnection(env, session, params.id ?? "");
-  if (!c) return json({ error: "not_found" }, 404);
-  const row = await env.DB.prepare(
-    "SELECT submission_id, payload_enc, received_at FROM inbox WHERE connection_id = ? AND payload_enc IS NOT NULL ORDER BY received_at DESC LIMIT 1",
+export async function createConnection(c: Ctx): Promise<Response> {
+  const body = await c.req
+    .json<{ name?: unknown }>()
+    .catch(() => ({ name: undefined }));
+  const name =
+    typeof body.name === "string" && body.name.trim()
+      ? body.name.trim().slice(0, 80)
+      : "Tally form";
+  const id = randomToken(); // 128 random bits; part of the webhook URL
+  const secret = randomToken(32);
+  await c.env.DB.prepare(
+    "INSERT INTO connections (id, account_id, name, signing_secret_enc, created_at) VALUES (?, ?, ?, ?, ?)",
   )
-    .bind(c.id)
-    .first<{ submission_id: string; payload_enc: string; received_at: number }>();
-  if (!row) return json({ fields: [], received_at: null });
-  const raw = await open(keyringFromEnv(env), row.payload_enc, `${c.id}:${row.submission_id}`);
-  const parsed = parseTally(new TextEncoder().encode(raw));
-  if (!parsed.ok) return json({ fields: [], received_at: row.received_at });
-  const all = parsed.submission.fields;
-  return json({
-    received_at: row.received_at,
-    // Labels and option texts are shown to the creator; values are not.
-    fields: all
-      .filter((f) => !isPerOptionCheckboxEntry(f, all))
-      .map((f) => ({
-        key: f.key,
-        label: f.label,
-        type: f.type,
-        options: f.options ?? null,
-        supported: !UNSUPPORTED_TYPES.has(f.type),
-        choice: CHOICE_TYPES.has(f.type),
-      })),
+    .bind(
+      id,
+      c.var.accountId,
+      name,
+      await seal(c.env.TOKEN_KEK, secret, `signing:${id}`),
+      now(),
+    )
+    .run();
+  log("info", "connection_created", {
+    account_id: c.var.accountId,
+    connection_id: id,
   });
-});
+  return c.json(
+    { id, name, webhook_url: webhookUrl(c, id), signing_secret: secret },
+    201,
+  );
+}
 
-export const kitResources = authed(async (_req, env, session) => {
+export async function connectionSecret(c: Ctx): Promise<Response> {
+  const connection = await ownedConnection(c);
+  if (!connection) return c.json({ error: "not_found" }, 404);
+  return c.json({
+    signing_secret: await open(
+      c.env.TOKEN_KEK,
+      connection.signing_secret_enc,
+      `signing:${connection.id}`,
+    ),
+  });
+}
+
+/** Fields of the newest submission, so a creator can map without giving us a Tally API key. */
+export async function connectionFields(c: Ctx): Promise<Response> {
+  const connection = await ownedConnection(c);
+  if (!connection) return c.json({ error: "not_found" }, 404);
+  const latest = await c.env.DB.prepare(
+    "SELECT submission_id, payload_enc FROM inbox WHERE connection_id = ? AND payload_enc IS NOT NULL ORDER BY received_at DESC LIMIT 1",
+  )
+    .bind(connection.id)
+    .first<{ submission_id: string; payload_enc: string }>();
+  if (!latest) return c.json({ fields: [] });
+  const raw = await open(
+    c.env.TOKEN_KEK,
+    latest.payload_enc,
+    `${connection.id}:${latest.submission_id}`,
+  );
+  const parsed = parseTally(new TextEncoder().encode(raw));
+  const all = parsed.ok ? parsed.submission.fields : [];
+  // Labels and option texts only; the answers stay out of the page.
+  const fields = all
+    .filter((f) => !isPerOptionCheckboxEntry(f, all))
+    .map((f) => ({
+      key: f.key,
+      label: f.label,
+      type: f.type,
+      options: f.options ?? null,
+      supported: !UNSUPPORTED_TYPES.has(f.type),
+      choice: CHOICE_TYPES.has(f.type),
+    }));
+  return c.json({ fields });
+}
+
+export async function kitResources(c: Ctx): Promise<Response> {
   try {
-    return json(await accountStub(env, session.a).listResources());
-  } catch (e) {
-    return json({ error: "kit_unavailable", detail: e instanceof Error ? e.message.slice(0, 200) : "unknown" }, 502);
+    return c.json(await accountStub(c.env, c.var.accountId).listResources());
+  } catch {
+    return c.json({ error: "kit_unavailable" }, 502);
   }
-});
+}
 
-/** Saves a mapping after checking every referenced tag, field, sequence and form exists in Kit right now. */
-export const saveMapping = authed(async (req, env, session, params) => {
-  const c = await ownedConnection(env, session, params.id ?? "");
-  if (!c) return json({ error: "not_found" }, 404);
-  const shape = validateMappingShape(await req.json().catch(() => null));
-  if (!shape.ok) return json({ error: "invalid_mapping", detail: shape.error }, 400);
-  const mapping = shape.mapping;
-
-  let resources: KitResources;
-  try {
-    resources = await accountStub(env, session.a).listResources();
-  } catch (e) {
-    return json({ error: "kit_unavailable", detail: e instanceof Error ? e.message.slice(0, 200) : "unknown" }, 502);
-  }
+/** Kit resources a mapping points at that do not exist (or cannot be used) right now. */
+export function missingResources(
+  mapping: Mapping,
+  kit: KitResources,
+): string[] {
   const refs = referencedResources(mapping);
-  const missing: string[] = [];
-  for (const id of refs.tagIds) if (!resources.tags.some((t) => t.id === id)) missing.push(`tag:${id}`);
-  for (const key of refs.fieldKeys) if (!resources.customFields.some((f) => f.key === key)) missing.push(`custom_field:${key}`);
-  if (refs.sequenceId !== null) {
-    const s = resources.sequences.find((x) => x.id === refs.sequenceId);
-    if (!s) missing.push(`sequence:${refs.sequenceId}`);
-    else if (s.active === false) missing.push(`sequence_inactive:${refs.sequenceId}`);
-  }
-  if (refs.formId !== null) {
-    const f = resources.forms.find((x) => x.id === refs.formId);
-    if (!f) missing.push(`form:${refs.formId}`);
-    else if (f.archived === true) missing.push(`form_archived:${refs.formId}`);
-  }
-  if (missing.length) return json({ error: "kit_resources_missing", missing }, 422);
+  const missing = [
+    ...refs.tagIds
+      .filter((id) => !kit.tags.some((t) => t.id === id))
+      .map((id) => `tag:${id}`),
+    ...refs.fieldKeys
+      .filter((key) => !kit.customFields.some((f) => f.key === key))
+      .map((key) => `custom_field:${key}`),
+  ];
+  const sequence = kit.sequences.find((s) => s.id === refs.sequenceId);
+  if (refs.sequenceId && sequence?.active !== true)
+    missing.push(`sequence:${refs.sequenceId}`);
+  const form = kit.forms.find((f) => f.id === refs.formId);
+  if (refs.formId && (!form || form.archived))
+    missing.push(`form:${refs.formId}`);
+  return missing;
+}
 
-  const prev = await getMapping(env.DB, c.id);
-  const version = (prev?.version ?? 0) + 1;
+/** Saves a mapping after checking it against the creator's Kit account, then retries parked rows. */
+export async function saveMapping(c: Ctx): Promise<Response> {
+  const connection = await ownedConnection(c);
+  if (!connection) return c.json({ error: "not_found" }, 404);
+  const parsed = MappingSchema.safeParse(await c.req.json().catch(() => null));
+  if (!parsed.success)
+    return c.json(
+      { error: "invalid_mapping", detail: parsed.error.issues[0]?.message },
+      400,
+    );
+
+  const stub = accountStub(c.env, c.var.accountId);
+  const kit = await stub.listResources().catch(() => null);
+  if (!kit) return c.json({ error: "kit_unavailable" }, 502);
+  const missing = missingResources(parsed.data, kit);
+  if (missing.length)
+    return c.json({ error: "kit_resources_missing", missing }, 422);
+
+  const version =
+    ((await getMapping(c.env.DB, connection.id))?.version ?? 0) + 1;
   const at = now();
-  await env.DB.batch([
-    env.DB.prepare(
-      "INSERT INTO mappings (connection_id, version, json, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (connection_id) DO UPDATE SET version = excluded.version, json = excluded.json, updated_at = excluded.updated_at",
-    ).bind(c.id, version, JSON.stringify(mapping), at),
-    env.DB.prepare("UPDATE connections SET status = 'active', status_reason = NULL WHERE id = ?").bind(c.id),
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      "INSERT INTO mappings (connection_id, version, json, updated_at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (connection_id) DO UPDATE SET version = ?2, json = ?3, updated_at = ?4",
+    ).bind(connection.id, version, JSON.stringify(parsed.data), at),
+    c.env.DB.prepare(
+      "UPDATE connections SET status = 'active', status_reason = NULL WHERE id = ?",
+    ).bind(connection.id),
   ]);
-  const unparked = await unparkConnectionRows(env.DB, c.id, at);
-  await addEvent(env.DB, { ts: at, kind: "mapping_saved", account_id: session.a, connection_id: c.id, detail: `v${version}` });
-  if (unparked) await accountStub(env, session.a).enqueue(session.a);
-  return json({ version, unparked });
-});
+  const unparked = await unparkConnectionRows(c.env.DB, connection.id, at);
+  await addEvent(c.env.DB, {
+    ts: at,
+    kind: "mapping_saved",
+    account_id: c.var.accountId,
+    connection_id: connection.id,
+  });
+  if (unparked) await stub.enqueue(c.var.accountId);
+  return c.json({ version, unparked });
+}
 
 /** One-click retry for a parked or failed row. */
-export const retryRow = authed(async (_req, env, session, params) => {
-  const c = await ownedConnection(env, session, params.connectionId ?? "");
-  if (!c) return json({ error: "not_found" }, 404);
-  const res = await env.DB.prepare(
+export async function retryRow(c: Ctx): Promise<Response> {
+  const connection = await ownedConnection(c);
+  if (!connection) return c.json({ error: "not_found" }, 404);
+  const res = await c.env.DB.prepare(
     "UPDATE inbox SET status = 'pending', park_reason = NULL, attempts = 0, first_attempt_at = NULL, next_attempt_at = ? WHERE connection_id = ? AND submission_id = ? AND status IN ('parked', 'failed')",
   )
-    .bind(now(), c.id, params.submissionId ?? "")
+    .bind(now(), connection.id, c.req.param("submissionId") ?? "")
     .run();
-  if ((res.meta?.changes ?? 0) === 0) return json({ error: "not_retryable" }, 409);
-  await accountStub(env, session.a).enqueue(session.a);
-  return json({ ok: true });
-});
+  if (res.meta.changes === 0) return c.json({ error: "not_retryable" }, 409);
+  await accountStub(c.env, c.var.accountId).enqueue(c.var.accountId);
+  return c.json({ ok: true });
+}

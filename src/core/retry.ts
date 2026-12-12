@@ -8,7 +8,13 @@ const MIN = 60 * SEC;
 const HOUR = 60 * MIN;
 
 /** Backoff for Retryable errors (5xx, network, timeout, 413): 30 s, 2 m, 10 m, 1 h, 6 h, then every 12 h. */
-export const RETRY_SCHEDULE_MS = [30 * SEC, 2 * MIN, 10 * MIN, 1 * HOUR, 6 * HOUR] as const;
+export const RETRY_SCHEDULE_MS = [
+  30 * SEC,
+  2 * MIN,
+  10 * MIN,
+  1 * HOUR,
+  6 * HOUR,
+] as const;
 export const RETRY_STEADY_MS = 12 * HOUR;
 /** After this long since the first attempt a Retryable row becomes `failed`. */
 export const RETRY_GIVE_UP_MS = 72 * HOUR;
@@ -30,9 +36,14 @@ export interface RetryDecision {
   nextAttemptAt: number;
 }
 
-export function nextRetry(attempts: number, firstAttemptAt: number, nowMs: number): RetryDecision {
+export function nextRetry(
+  attempts: number,
+  firstAttemptAt: number,
+  nowMs: number,
+): RetryDecision {
   const next = nowMs + withJitter(retryBaseDelay(attempts));
-  if (next - firstAttemptAt > RETRY_GIVE_UP_MS) return { giveUp: true, nextAttemptAt: next };
+  if (next - firstAttemptAt > RETRY_GIVE_UP_MS)
+    return { giveUp: true, nextAttemptAt: next };
   return { giveUp: false, nextAttemptAt: next };
 }
 
@@ -45,7 +56,10 @@ export const RATE_LIMIT_FIRST_MS = 60 * SEC;
 export const RATE_LIMIT_CAP_MS = 15 * MIN;
 
 export function rateLimitDelay(consecutive429s: number): number {
-  const base = Math.min(RATE_LIMIT_FIRST_MS * 2 ** Math.max(0, consecutive429s - 1), RATE_LIMIT_CAP_MS);
+  const base = Math.min(
+    RATE_LIMIT_FIRST_MS * 2 ** Math.max(0, consecutive429s - 1),
+    RATE_LIMIT_CAP_MS,
+  );
   return base + Math.round(base * JITTER * random());
 }
 

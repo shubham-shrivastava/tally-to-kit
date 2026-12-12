@@ -16,8 +16,11 @@ import { classifyStatus } from "../../src/core/kit-client";
 describe("retry schedule", () => {
   it("is 30 s, 2 m, 10 m, 1 h, 6 h, then 12 h, monotonic", () => {
     const d = [1, 2, 3, 4, 5, 6, 7].map(retryBaseDelay);
-    expect(d).toEqual([30_000, 120_000, 600_000, 3_600_000, 21_600_000, 43_200_000, 43_200_000]);
-    for (let i = 1; i < d.length; i++) expect(d[i]!).toBeGreaterThanOrEqual(d[i - 1]!);
+    expect(d).toEqual([
+      30_000, 120_000, 600_000, 3_600_000, 21_600_000, 43_200_000, 43_200_000,
+    ]);
+    for (let i = 1; i < d.length; i++)
+      expect(d[i]!).toBeGreaterThanOrEqual(d[i - 1]!);
   });
 
   it("jitter stays within +/-10%", () => {
@@ -30,7 +33,9 @@ describe("retry schedule", () => {
   it("gives up after 72 h since the first attempt", () => {
     testControls.setRandom(() => 0.5);
     const first = 0;
-    expect(nextRetry(8, first, RETRY_GIVE_UP_MS - 13 * 3600_000).giveUp).toBe(false);
+    expect(nextRetry(8, first, RETRY_GIVE_UP_MS - 13 * 3600_000).giveUp).toBe(
+      false,
+    );
     expect(nextRetry(9, first, RETRY_GIVE_UP_MS - 1000).giveUp).toBe(true);
   });
 });
@@ -44,7 +49,9 @@ describe("429 backoff (no Retry-After from Kit)", () => {
     expect(rateLimitDelay(10)).toBe(RATE_LIMIT_CAP_MS);
     testControls.setRandom(() => 0.999);
     expect(rateLimitDelay(1)).toBeGreaterThan(RATE_LIMIT_FIRST_MS);
-    expect(rateLimitDelay(1)).toBeLessThanOrEqual(RATE_LIMIT_FIRST_MS * (1 + JITTER));
+    expect(rateLimitDelay(1)).toBeLessThanOrEqual(
+      RATE_LIMIT_FIRST_MS * (1 + JITTER),
+    );
   });
 });
 
@@ -91,6 +98,11 @@ describe("logger allowlist", () => {
     const restore = setLogSink((l) => lines.push(l));
     log("warn", "row_error", { account_id: 1, error_class: "Retryable" });
     restore();
-    expect(JSON.parse(lines[0]!)).toMatchObject({ level: "warn", kind: "row_error", account_id: 1, error_class: "Retryable" });
+    expect(JSON.parse(lines[0]!)).toMatchObject({
+      level: "warn",
+      kind: "row_error",
+      account_id: 1,
+      error_class: "Retryable",
+    });
   });
 });

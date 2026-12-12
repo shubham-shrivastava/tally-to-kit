@@ -38,7 +38,11 @@ export interface KitResponse {
  * RateLimited, Retryable, AuthRevoked and AccessDenied; returns every other
  * response (2xx, 404, 422, ...) for the caller to interpret.
  */
-export type KitCall = (method: string, path: string, body?: unknown) => Promise<KitResponse>;
+export type KitCall = (
+  method: string,
+  path: string,
+  body?: unknown,
+) => Promise<KitResponse>;
 
 export interface KitSubscriber {
   id: number;
@@ -59,7 +63,9 @@ export interface Paginated<T> {
 }
 
 function asObj(v: unknown): Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  return typeof v === "object" && v !== null && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : {};
 }
 
 export function parseSubscriber(json: unknown): KitSubscriber | null {
@@ -76,12 +82,16 @@ export function parseSubscriber(json: unknown): KitSubscriber | null {
 
 export function parseWarnings(json: unknown): string[] {
   const w = asObj(json).warnings;
-  return Array.isArray(w) ? w.filter((x): x is string => typeof x === "string") : [];
+  return Array.isArray(w)
+    ? w.filter((x): x is string => typeof x === "string")
+    : [];
 }
 
 export function parseErrors(json: unknown): string[] {
   const e = asObj(json).errors;
-  return Array.isArray(e) ? e.filter((x): x is string => typeof x === "string") : [];
+  return Array.isArray(e)
+    ? e.filter((x): x is string => typeof x === "string")
+    : [];
 }
 
 export interface BulkTagFailure {
@@ -97,9 +107,12 @@ export function parseBulkTagFailures(json: unknown): BulkTagFailure[] {
     const o = asObj(x);
     const t = asObj(o.tagging);
     return {
-      errors: Array.isArray(o.errors) ? o.errors.filter((e): e is string => typeof e === "string") : [],
+      errors: Array.isArray(o.errors)
+        ? o.errors.filter((e): e is string => typeof e === "string")
+        : [],
       tagId: typeof t.tag_id === "number" ? t.tag_id : null,
-      subscriberId: typeof t.subscriber_id === "number" ? t.subscriber_id : null,
+      subscriberId:
+        typeof t.subscriber_id === "number" ? t.subscriber_id : null,
     };
   });
 }
@@ -127,38 +140,67 @@ export class KitApi {
     email: string;
     firstName: string | null;
     fields: Record<string, string>;
-    state: "inactive" | null;
   }): Promise<KitResponse> {
     const body: Record<string, unknown> = { email_address: input.email };
     if (input.firstName !== null) body.first_name = input.firstName;
-    if (input.state) body.state = input.state;
     if (Object.keys(input.fields).length) body.fields = input.fields;
     return this.call("POST", "/v4/subscribers", body);
   }
 
-  async updateSubscriber(id: number, input: { email: string; firstName: string | null; fields: Record<string, string> }): Promise<KitResponse> {
+  async updateSubscriber(
+    id: number,
+    input: {
+      email: string;
+      firstName: string | null;
+      fields: Record<string, string>;
+    },
+  ): Promise<KitResponse> {
     // The PUT schema marks email_address required. first_name is only sent
     // when mapped.
     // TODO(probe P12): does a PUT without first_name clear an existing first name?
-    const body: Record<string, unknown> = { email_address: input.email, fields: input.fields };
+    const body: Record<string, unknown> = {
+      email_address: input.email,
+      fields: input.fields,
+    };
     if (input.firstName !== null) body.first_name = input.firstName;
     return this.call("PUT", `/v4/subscribers/${id}`, body);
   }
 
   tagSubscriber(tagId: number, subscriberId: number): Promise<KitResponse> {
-    return this.call("POST", `/v4/tags/${tagId}/subscribers/${subscriberId}`, {});
+    return this.call(
+      "POST",
+      `/v4/tags/${tagId}/subscribers/${subscriberId}`,
+      {},
+    );
   }
 
-  bulkTag(taggings: Array<{ tag_id: number; subscriber_id: number }>): Promise<KitResponse> {
+  bulkTag(
+    taggings: Array<{ tag_id: number; subscriber_id: number }>,
+  ): Promise<KitResponse> {
     return this.call("POST", "/v4/bulk/tags/subscribers", { taggings });
   }
 
-  addToSequence(sequenceId: number, subscriberId: number): Promise<KitResponse> {
-    return this.call("POST", `/v4/sequences/${sequenceId}/subscribers/${subscriberId}`, {});
+  addToSequence(
+    sequenceId: number,
+    subscriberId: number,
+  ): Promise<KitResponse> {
+    return this.call(
+      "POST",
+      `/v4/sequences/${sequenceId}/subscribers/${subscriberId}`,
+      {},
+    );
   }
 
-  addToForm(formId: number, subscriberId: number, referrer: string): Promise<KitResponse> {
-    return this.call("POST", `/v4/forms/${formId}/subscribers/${subscriberId}`, { referrer });
+  addToForm(
+    formId: number,
+    subscriberId: number,
+    referrer: string,
+  ): Promise<KitResponse> {
+    return this.call(
+      "POST",
+      `/v4/forms/${formId}/subscribers/${subscriberId}`,
+      { referrer },
+    );
   }
 
   getAccount(): Promise<KitResponse> {
@@ -166,18 +208,28 @@ export class KitApi {
   }
 
   /** Follows Kit's cursor pagination (per_page max 1000). */
-  async listAll(path: string, key: string, extraQuery = ""): Promise<Array<Record<string, unknown>>> {
+  async listAll(
+    path: string,
+    key: string,
+    extraQuery = "",
+  ): Promise<Array<Record<string, unknown>>> {
     const out: Array<Record<string, unknown>> = [];
     let after: string | null = null;
     for (let page = 0; page < 50; page++) {
       const q = `per_page=1000${extraQuery}${after ? `&after=${encodeURIComponent(after)}` : ""}`;
       const res = await this.call("GET", `${path}?${q}`);
-      if (res.status !== 200) throw new KitError("Retryable", `list ${path} returned ${res.status}`, res.status);
+      if (res.status !== 200)
+        throw new KitError(
+          "Retryable",
+          `list ${path} returned ${res.status}`,
+          res.status,
+        );
       const body = asObj(res.json);
       const items = body[key];
       if (Array.isArray(items)) for (const it of items) out.push(asObj(it));
       const pg = asObj(body.pagination);
-      if (pg.has_next_page === true && typeof pg.end_cursor === "string") after = pg.end_cursor;
+      if (pg.has_next_page === true && typeof pg.end_cursor === "string")
+        after = pg.end_cursor;
       else break;
     }
     return out;
@@ -185,7 +237,11 @@ export class KitApi {
 
   async listCustomFieldKeys(): Promise<Set<string>> {
     const fields = await this.listAll("/v4/custom_fields", "custom_fields");
-    return new Set(fields.map((f) => f.key).filter((k): k is string => typeof k === "string"));
+    return new Set(
+      fields
+        .map((f) => f.key)
+        .filter((k): k is string => typeof k === "string"),
+    );
   }
 
   createWebhookEndpoint(url: string, events: string[]): Promise<KitResponse> {
@@ -198,4 +254,9 @@ export class KitApi {
 }
 
 /** Kit webhook events that tell us a mapping just broke (build plan 1.7). */
-export const KIT_WEBHOOK_EVENTS = ["tag.deleted", "custom_field.deleted", "sequence.deleted", "sequence.disabled"];
+export const KIT_WEBHOOK_EVENTS = [
+  "tag.deleted",
+  "custom_field.deleted",
+  "sequence.deleted",
+  "sequence.disabled",
+];

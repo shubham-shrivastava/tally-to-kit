@@ -19,8 +19,13 @@ beforeEach(() => {
   // are prepended, so they take precedence over this catch-all.
   network.use(
     http.all("*", ({ request }) => {
-      console.error(`unmocked outbound request: ${request.method} ${new URL(request.url).origin}`);
-      return HttpResponse.json({ errors: ["unmocked request in test"] }, { status: 599 });
+      console.error(
+        `unmocked outbound request: ${request.method} ${new URL(request.url).origin}`,
+      );
+      return HttpResponse.json(
+        { errors: ["unmocked request in test"] },
+        { status: 599 },
+      );
     }),
   );
 });
@@ -31,21 +36,3 @@ afterEach(() => {
 });
 
 afterAll(() => network.disable());
-
-declare module "cloudflare:workers" {
-  interface ProvidedEnv {
-    DB: D1Database;
-    ACCOUNT_DO: DurableObjectNamespace<import("../src/do/account").AccountDO>;
-    TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
-    PUBLIC_URL: string;
-    KIT_API_BASE: string;
-    KIT_TIMEOUT_MS: string;
-    TEST_HOOKS: string;
-    CI_RUN_TOKEN: string;
-    KIT_CLIENT_ID: string;
-    KIT_CLIENT_SECRET: string;
-    TOKEN_KEK_V1: string;
-    SESSION_SECRET: string;
-    EMAIL_PEPPER: string;
-  }
-}

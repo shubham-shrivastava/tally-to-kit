@@ -20,15 +20,11 @@ CREATE TABLE accounts (
 );
 
 CREATE TABLE connections (
-  id                 TEXT PRIMARY KEY,                    -- random 128-bit, base32; part of the webhook URL
+  id                 TEXT PRIMARY KEY,                    -- 128 random bits, hex; part of the webhook URL
   account_id         INTEGER NOT NULL REFERENCES accounts(id),
-  source             TEXT NOT NULL DEFAULT 'tally',
   name               TEXT NOT NULL,
-  source_form_id     TEXT,
-  signing_secret_enc TEXT,
-  require_signature  INTEGER NOT NULL DEFAULT 1,
-  status             TEXT NOT NULL DEFAULT 'active'
-                     CHECK (status IN ('active', 'paused', 'mapping_broken', 'deleted')),
+  signing_secret_enc TEXT NOT NULL,
+  status             TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'mapping_broken')),
   status_reason      TEXT,
   created_at         INTEGER NOT NULL
 );

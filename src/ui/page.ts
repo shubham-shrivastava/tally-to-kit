@@ -1,11 +1,22 @@
-import { SECURITY_HEADERS } from "../core/http";
+import { SECURITY_HEADERS } from "../core/session";
 
 export function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+  return s.replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ]!,
+  );
 }
 
 /** Server-rendered page. `bodyHtml` must already be escaped. */
-export function page(title: string, bodyHtml: string, status = 200, scripts: string[] = []): Response {
+export function page(
+  title: string,
+  bodyHtml: string,
+  status = 200,
+  scripts: string[] = [],
+): Response {
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -23,5 +34,12 @@ ${bodyHtml}
 ${scripts.map((s) => `<script src="${escapeHtml(s)}" defer></script>`).join("\n")}
 </body>
 </html>`;
-  return new Response(html, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...SECURITY_HEADERS } });
+  return new Response(html, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...SECURITY_HEADERS,
+    },
+  });
 }

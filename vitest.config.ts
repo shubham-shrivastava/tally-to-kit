@@ -7,13 +7,17 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [
     cloudflareTest(async () => {
-      const migrations = await readD1Migrations(path.join(import.meta.dirname, "migrations"));
+      const migrations = await readD1Migrations(
+        path.join(import.meta.dirname, "migrations"),
+      );
       return {
         main: "./src/index.ts",
         miniflare: {
           compatibilityDate: "2026-12-01",
           d1Databases: ["DB"],
-          durableObjects: { ACCOUNT_DO: { className: "AccountDO", useSQLite: true } },
+          durableObjects: {
+            ACCOUNT_DO: { className: "AccountDO", useSQLite: true },
+          },
           bindings: {
             TEST_MIGRATIONS: migrations,
             PUBLIC_URL: "https://t2k.test",
@@ -24,7 +28,7 @@ export default defineConfig({
             KIT_CLIENT_ID: "synthetic-client-id",
             KIT_CLIENT_SECRET: "synthetic-client-secret",
             // 32 bytes of 0x01 / 0x02, base64. Synthetic test keys, never used anywhere real.
-            TOKEN_KEK_V1: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            TOKEN_KEK: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
             SESSION_SECRET: "synthetic-session-secret",
             EMAIL_PEPPER: "synthetic-email-pepper",
           },

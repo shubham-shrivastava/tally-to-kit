@@ -3,13 +3,20 @@
  * Every step is idempotent, so a plan cut short by a 429 or a 5xx is simply
  * run again from the top.
  */
-import { KitApi, KitError, classifyStatus, parseBulkTagFailures, parseErrors, parseSubscriber, parseWarnings, type KitResponse } from "./kit-client";
-import { KIT_SYNC_FIELD_CHUNK, chunk, type KitPlan } from "./mapping";
+import {
+  KitApi,
+  KitError,
+  classifyStatus,
+  parseBulkTagFailures,
+  parseErrors,
+  parseSubscriber,
+  parseWarnings,
+  type KitResponse,
+} from "./kit-client";
+import { KIT_SYNC_FIELD_CHUNK, chunk, type WritePlan } from "./mapping";
 
 /** Above this many tags one bulk call is cheaper than single calls (build plan 3.11). */
 export const BULK_TAG_THRESHOLD = 3;
-
-export type WritePlan = Extract<KitPlan, { kind: "write" }>;
 
 export interface ExecuteOptions {
   /**
@@ -29,7 +36,11 @@ export interface ExecuteResult {
   steps: string[];
 }
 
-export async function executePlan(kit: KitApi, plan: WritePlan, opts: ExecuteOptions): Promise<ExecuteResult> {
+export async function executePlan(
+  kit: KitApi,
+  plan: WritePlan,
+  opts: ExecuteOptions,
+): Promise<ExecuteResult> {
   const steps: string[] = [];
   let subscriberId: number;
   let subscriberState = "unknown";
@@ -47,7 +58,9 @@ export async function executePlan(kit: KitApi, plan: WritePlan, opts: ExecuteOpt
 
   // Tags
   if (plan.tagIds.length > BULK_TAG_THRESHOLD) {
-    const res = await kit.bulkTag(plan.tagIds.map((tag_id) => ({ tag_id, subscriber_id: subscriberId })));
+    const res = await kit.bulkTag(
+      plan.tagIds.map((tag_id) => ({ tag_id, subscriber_id: subscriberId })),
+    );
     expectOk(res, "bulk_tag");
     if (res.status === 202) {
       // Over 100 taggings Kit goes async; we never send more than our mapping's tag count.
@@ -58,13 +71,18 @@ export async function executePlan(kit: KitApi, plan: WritePlan, opts: ExecuteOpt
     const failures = parseBulkTagFailures(res.json);
     if (failures.length) {
       const tag = failures.find((f) => f.tagId !== null)?.tagId;
-      throw new KitError("MappingBroken", `tag:${tag ?? "unknown"}:${failures[0]!.errors.join("|") || "failure"}`, res.status);
+      throw new KitError(
+        "MappingBroken",
+        `tag:${tag ?? "unknown"}:${failures[0]!.errors.join("|") || "failure"}`,
+        res.status,
+      );
     }
     steps.push(`bulk_tag:${plan.tagIds.length}`);
   } else {
     for (const tagId of plan.tagIds) {
       const res = await kit.tagSubscriber(tagId, subscriberId);
-      if (res.status === 404) throw new KitError("MappingBroken", `tag:${tagId}`, 404);
+      if (res.status === 404)
+        throw new KitError("MappingBroken", `tag:${tagId}`, 404);
       expectOk(res, "tag");
       steps.push(`tag:${res.status}`);
     }
@@ -73,12 +91,18 @@ export async function executePlan(kit: KitApi, plan: WritePlan, opts: ExecuteOpt
   // Sequence
   if (plan.sequenceId !== null) {
     const res = await kit.addToSequence(plan.sequenceId, subscriberId);
-    if (res.status === 404) throw new KitError("MappingBroken", `sequence:${plan.sequenceId}`, 404);
+    if (res.status === 404)
+      throw new KitError("MappingBroken", `sequence:${plan.sequenceId}`, 404);
     // TODO(probe P10): what the by-id add returns for an inactive sequence is
     // not documented (the 422 is documented only on the by-email add). A 422
     // here is treated as the sequence being unusable; a silent 2xx would not
     // be caught, which the probe settles.
-    if (res.status === 422) throw new KitError("MappingBroken", `sequence_inactive:${plan.sequenceId}`, 422);
+    if (res.status === 422)
+      throw new KitError(
+        "MappingBroken",
+        `sequence_inactive:${plan.sequenceId}`,
+        422,
+      );
     expectOk(res, "sequence");
     steps.push(`sequence:${res.status}`);
   }
@@ -86,9 +110,15 @@ export async function executePlan(kit: KitApi, plan: WritePlan, opts: ExecuteOpt
   // Form
   if (plan.formId !== null) {
     const res = await kit.addToForm(plan.formId, subscriberId, opts.referrer);
-    if (res.status === 404) throw new KitError("MappingBroken", `form:${plan.formId}`, 404);
+    if (res.status === 404)
+      throw new KitError("MappingBroken", `form:${plan.formId}`, 404);
     // Since 12 Oct 2026 archived, deleted or restricted forms return 422 and create nothing.
-    if (res.status === 422) throw new KitError("MappingBroken", `form_unavailable:${plan.formId}`, 422);
+    if (res.status === 422)
+      throw new KitError(
+        "MappingBroken",
+        `form_unavailable:${plan.formId}`,
+        422,
+      );
     expectOk(res, "form");
     steps.push(`form:${res.status}`);
   }
@@ -96,18 +126,26 @@ export async function executePlan(kit: KitApi, plan: WritePlan, opts: ExecuteOpt
   return { subscriberId, subscriberState, fieldsSkippedAsStale, steps };
 }
 
-async function writeSubscriber(kit: KitApi, plan: WritePlan, steps: string[]): Promise<{ id: number; state: string }> {
+async function writeSubscriber(
+  kit: KitApi,
+  plan: WritePlan,
+  steps: string[],
+): Promise<{ id: number; state: string }> {
   const chunks = chunk(plan.fields, KIT_SYNC_FIELD_CHUNK);
   const first = chunks[0] ?? [];
   const res = await kit.upsertSubscriber({
     email: plan.email,
     firstName: plan.firstName,
     fields: Object.fromEntries(first),
-    state: plan.state,
   });
   await checkWrite(kit, res, plan, "upsert");
   const sub = parseSubscriber(res.json);
-  if (!sub) throw new KitError("Retryable", `upsert returned ${res.status} without a subscriber`, res.status);
+  if (!sub)
+    throw new KitError(
+      "Retryable",
+      `upsert returned ${res.status} without a subscriber`,
+      res.status,
+    );
   steps.push(`upsert:${res.status}`);
 
   // TODO(probe P2): whether the upsert applies `fields` to an existing
@@ -115,12 +153,20 @@ async function writeSubscriber(kit: KitApi, plan: WritePlan, steps: string[]): P
   // what Kit says it stored with what we sent, and PUT only on a mismatch. This
   // is correct under either outcome of the probe.
   if (first.length && !fieldsMatch(sub.fields, first)) {
-    const put = await kit.updateSubscriber(sub.id, { email: plan.email, firstName: plan.firstName, fields: Object.fromEntries(first) });
+    const put = await kit.updateSubscriber(sub.id, {
+      email: plan.email,
+      firstName: plan.firstName,
+      fields: Object.fromEntries(first),
+    });
     await checkWrite(kit, put, plan, "put");
     steps.push(`put:${put.status}`);
   }
   for (const rest of chunks.slice(1)) {
-    const put = await kit.updateSubscriber(sub.id, { email: plan.email, firstName: plan.firstName, fields: Object.fromEntries(rest) });
+    const put = await kit.updateSubscriber(sub.id, {
+      email: plan.email,
+      firstName: plan.firstName,
+      fields: Object.fromEntries(rest),
+    });
     await checkWrite(kit, put, plan, "put");
     steps.push(`put:${put.status}`);
   }
@@ -134,10 +180,20 @@ async function writeSubscriber(kit: KitApi, plan: WritePlan, steps: string[]): P
  * TODO(probe P1): settle which one is real. Until then both are handled the
  * same way: the row is parked as MappingBroken, never reported green.
  */
-async function checkWrite(kit: KitApi, res: KitResponse, plan: WritePlan, step: string): Promise<void> {
+async function checkWrite(
+  kit: KitApi,
+  res: KitResponse,
+  plan: WritePlan,
+  step: string,
+): Promise<void> {
   if (res.status === 200 || res.status === 201 || res.status === 202) {
     const warnings = parseWarnings(res.json);
-    if (warnings.length) throw new KitError("MappingBroken", `custom_field:${warnings.join("|").slice(0, 120)}`, res.status);
+    if (warnings.length)
+      throw new KitError(
+        "MappingBroken",
+        `custom_field:${warnings.join("|").slice(0, 120)}`,
+        res.status,
+      );
     return;
   }
   if (res.status === 422) {
@@ -146,9 +202,14 @@ async function checkWrite(kit: KitApi, res: KitResponse, plan: WritePlan, step: 
       // which field keys exist instead of reading the error text.
       const keys = await kit.listCustomFieldKeys();
       const missing = plan.fields.map(([k]) => k).filter((k) => !keys.has(k));
-      if (missing.length) throw new KitError("MappingBroken", `custom_field:${missing[0]}`, 422);
+      if (missing.length)
+        throw new KitError("MappingBroken", `custom_field:${missing[0]}`, 422);
     }
-    throw new KitError("Permanent", `${step}_rejected:${parseErrors(res.json).join("|").slice(0, 120) || "422"}`, 422);
+    throw new KitError(
+      "Permanent",
+      `${step}_rejected:${parseErrors(res.json).join("|").slice(0, 120) || "422"}`,
+      422,
+    );
   }
   expectOk(res, step);
 }
@@ -156,10 +217,14 @@ async function checkWrite(kit: KitApi, res: KitResponse, plan: WritePlan, step: 
 function expectOk(res: KitResponse, step: string): void {
   const c = classifyStatus(res.status);
   if (c === "ok") return;
-  if (c === "caller") throw new KitError("Permanent", `${step}_status_${res.status}`, res.status);
+  if (c === "caller")
+    throw new KitError("Permanent", `${step}_status_${res.status}`, res.status);
   throw new KitError(c, `${step}_status_${res.status}`, res.status);
 }
 
-export function fieldsMatch(stored: Record<string, string | null>, sent: Array<[string, string]>): boolean {
+export function fieldsMatch(
+  stored: Record<string, string | null>,
+  sent: Array<[string, string]>,
+): boolean {
   return sent.every(([k, v]) => stored[k] === v);
 }

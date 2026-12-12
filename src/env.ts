@@ -20,10 +20,8 @@ export interface Env {
   // Secrets
   KIT_CLIENT_ID: string;
   KIT_CLIENT_SECRET: string;
-  /** Base64 of 32 random bytes. Add TOKEN_KEK_V2 and set TOKEN_KEK_CURRENT=2 to rotate. */
-  TOKEN_KEK_V1: string;
-  TOKEN_KEK_V2?: string;
-  TOKEN_KEK_CURRENT?: string;
+  /** Base64 of 32 random bytes: the AES-256-GCM key for tokens, secrets and stored payloads. */
+  TOKEN_KEK: string;
   /** HMAC key for session and OAuth state cookies. */
   SESSION_SECRET: string;
   /** HMAC key for hashing email addresses (logs and the ordering watermark). */

@@ -12,17 +12,25 @@ import { network } from "./network";
 
 export const ORIGIN = "https://t2k.test";
 
-export function newFakeKit(opts: Partial<ConstructorParameters<typeof FakeKit>[0]> = {}): FakeKit {
+export function newFakeKit(
+  opts: Partial<ConstructorParameters<typeof FakeKit>[0]> = {},
+): FakeKit {
   const fake = new FakeKit({ now, ...opts });
   network.use(...fake.handlers());
   return fake;
 }
 
-export async function call(path: string, init: RequestInit & { cookie?: string } = {}): Promise<Response> {
+export async function call(
+  path: string,
+  init: RequestInit & { cookie?: string } = {},
+): Promise<Response> {
   const headers = new Headers(init.headers);
   if (init.cookie) headers.set("Cookie", init.cookie);
-  if (init.method && init.method !== "GET" && !headers.has("Origin")) headers.set("Origin", ORIGIN);
-  return exports.default.fetch(new Request(`${ORIGIN}${path}`, { ...init, headers, redirect: "manual" }));
+  if (init.method && init.method !== "GET" && !headers.has("Origin"))
+    headers.set("Origin", ORIGIN);
+  return exports.default.fetch(
+    new Request(`${ORIGIN}${path}`, { ...init, headers, redirect: "manual" }),
+  );
 }
 
 function cookiesFrom(res: Response): Record<string, string> {
@@ -36,28 +44,55 @@ function cookiesFrom(res: Response): Record<string, string> {
 }
 
 /** Full install through Kit's flow: /kit/install -> authorize -> /kit/callback. Returns the session cookie. */
-export async function install(fake: FakeKit, kitRedirect = "https://app.kit.com/apps/123?success=true"): Promise<{ cookie: string; location: string }> {
-  const start = await call(`/kit/install?redirect=${encodeURIComponent(kitRedirect)}`);
+export async function install(
+  fake: FakeKit,
+  kitRedirect = "https://app.kit.com/apps/123?success=true",
+): Promise<{ cookie: string; location: string }> {
+  const start = await call(
+    `/kit/install?redirect=${encodeURIComponent(kitRedirect)}`,
+  );
   expect(start.status).toBe(302);
   const authorize = new URL(start.headers.get("Location")!);
   const state = authorize.searchParams.get("state")!;
   const oauthCookie = cookiesFrom(start).t2k_oauth!;
   const code = fake.issueCode();
-  const cb = await call(`/kit/callback?code=${code}&state=${encodeURIComponent(state)}`, { cookie: `t2k_oauth=${oauthCookie}` });
+  const cb = await call(
+    `/kit/callback?code=${code}&state=${encodeURIComponent(state)}`,
+    { cookie: `t2k_oauth=${oauthCookie}` },
+  );
   expect(cb.status).toBe(302);
   const session = cookiesFrom(cb).t2k_session;
   expect(session).toBeTruthy();
-  return { cookie: `t2k_session=${session}`, location: cb.headers.get("Location")! };
+  return {
+    cookie: `t2k_session=${session}`,
+    location: cb.headers.get("Location")!,
+  };
 }
 
-export async function createConnection(cookie: string, name = "Signup form"): Promise<{ id: string; secret: string; url: string }> {
-  const res = await call("/api/connections", { method: "POST", cookie, body: JSON.stringify({ name }), headers: { "Content-Type": "application/json" } });
+export async function createConnection(
+  cookie: string,
+  name = "Signup form",
+): Promise<{ id: string; secret: string; url: string }> {
+  const res = await call("/api/connections", {
+    method: "POST",
+    cookie,
+    body: JSON.stringify({ name }),
+    headers: { "Content-Type": "application/json" },
+  });
   expect(res.status).toBe(201);
-  const j = (await res.json()) as { id: string; signing_secret: string; webhook_url: string };
+  const j = (await res.json()) as {
+    id: string;
+    signing_secret: string;
+    webhook_url: string;
+  };
   return { id: j.id, secret: j.signing_secret, url: j.webhook_url };
 }
 
-export async function saveMapping(cookie: string, connectionId: string, mapping: Record<string, unknown>): Promise<Response> {
+export async function saveMapping(
+  cookie: string,
+  connectionId: string,
+  mapping: Record<string, unknown>,
+): Promise<Response> {
   return call(`/api/connections/${connectionId}/mapping`, {
     method: "PUT",
     cookie,
@@ -68,15 +103,36 @@ export async function saveMapping(cookie: string, connectionId: string, mapping:
 
 /** Tally signing, implemented here with WebCrypto, independently of the app's verifier. */
 export async function tallySign(secret: string, raw: string): Promise<string> {
-  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = new Uint8Array(
+    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)),
+  );
   return btoa(String.fromCharCode(...sig));
 }
 
-export async function deliver(connectionId: string, secret: string | null, raw: string, extraHeaders: Record<string, string> = {}): Promise<Response> {
-  const headers: Record<string, string> = { "Content-Type": "application/json", "User-Agent": "Tally Webhooks", ...extraHeaders };
+export async function deliver(
+  connectionId: string,
+  secret: string | null,
+  raw: string,
+  extraHeaders: Record<string, string> = {},
+): Promise<Response> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "User-Agent": "Tally Webhooks",
+    ...extraHeaders,
+  };
   if (secret) headers["Tally-Signature"] = await tallySign(secret, raw);
-  return call(`/hooks/tally/${connectionId}`, { method: "POST", body: raw, headers });
+  return call(`/hooks/tally/${connectionId}`, {
+    method: "POST",
+    body: raw,
+    headers,
+  });
 }
 
 // ----------------------------------------------------------------- payloads
@@ -125,10 +181,12 @@ let counter = 0;
 export function submission(opts: SubmissionOpts = {}): string {
   const b = structuredClone(tallyFixture.body);
   b.eventId = opts.eventId ?? crypto.randomUUID();
-  b.data.submissionId = b.data.responseId = opts.submissionId ?? `sub${++counter}x${Math.floor(Math.random() * 1e6)}`;
+  b.data.submissionId = b.data.responseId =
+    opts.submissionId ?? `sub${++counter}x${Math.floor(Math.random() * 1e6)}`;
   if (opts.createdAt) b.data.createdAt = opts.createdAt;
   for (const f of b.data.fields as Array<{ key: string; value: unknown }>) {
-    if (f.key === K.email) f.value = opts.email === undefined ? "alice@example.com" : opts.email;
+    if (f.key === K.email)
+      f.value = opts.email === undefined ? "alice@example.com" : opts.email;
     if (f.key === K.text && opts.text !== undefined) f.value = opts.text;
     if (f.key === K.number && opts.number !== undefined) f.value = opts.number;
     if (f.key === K.checkboxes && opts.checkboxes) f.value = opts.checkboxes;
@@ -149,7 +207,10 @@ export function stub(accountId: number) {
  * progress, e.g. while paused by a 429). Time does not move unless the test
  * moves it.
  */
-export async function drain(accountId: number, maxRounds = 30): Promise<number> {
+export async function drain(
+  accountId: number,
+  maxRounds = 30,
+): Promise<number> {
   let rounds = 0;
   let last = "";
   for (; rounds < maxRounds; rounds++) {
@@ -163,7 +224,11 @@ export async function drain(accountId: number, maxRounds = 30): Promise<number> 
 }
 
 async function snapshot(accountId: number): Promise<string> {
-  const r = await env.DB.prepare("SELECT connection_id, submission_id, status, attempts, next_attempt_at FROM inbox WHERE account_id = ? ORDER BY 1, 2").bind(accountId).all();
+  const r = await env.DB.prepare(
+    "SELECT connection_id, submission_id, status, attempts, next_attempt_at FROM inbox WHERE account_id = ? ORDER BY 1, 2",
+  )
+    .bind(accountId)
+    .all();
   return JSON.stringify(r.results);
 }
 
@@ -178,20 +243,46 @@ export interface InboxRow {
   last_error_class: string | null;
 }
 
-export async function row(connectionId: string, submissionId: string): Promise<InboxRow | null> {
-  return env.DB.prepare("SELECT * FROM inbox WHERE connection_id = ? AND submission_id = ?").bind(connectionId, submissionId).first<InboxRow>();
+export async function row(
+  connectionId: string,
+  submissionId: string,
+): Promise<InboxRow | null> {
+  return env.DB.prepare(
+    "SELECT * FROM inbox WHERE connection_id = ? AND submission_id = ?",
+  )
+    .bind(connectionId, submissionId)
+    .first<InboxRow>();
 }
 
 export async function rows(accountId: number): Promise<InboxRow[]> {
-  return (await env.DB.prepare("SELECT * FROM inbox WHERE account_id = ? ORDER BY received_at").bind(accountId).all<InboxRow>()).results ?? [];
+  return (
+    (
+      await env.DB.prepare(
+        "SELECT * FROM inbox WHERE account_id = ? ORDER BY received_at",
+      )
+        .bind(accountId)
+        .all<InboxRow>()
+    ).results ?? []
+  );
 }
 
 export async function accountStatus(accountId: number): Promise<string | null> {
-  return (await env.DB.prepare("SELECT status FROM accounts WHERE id = ?").bind(accountId).first<{ status: string }>())?.status ?? null;
+  return (
+    (
+      await env.DB.prepare("SELECT status FROM accounts WHERE id = ?")
+        .bind(accountId)
+        .first<{ status: string }>()
+    )?.status ?? null
+  );
 }
 
 /** A ready account: installed, one connection, a mapping covering every Kit target. */
-export async function setupMapped(opts: { fake?: FakeKit; mapping?: (ids: Seeds) => Record<string, unknown> } = {}) {
+export async function setupMapped(
+  opts: {
+    fake?: FakeKit;
+    mapping?: (ids: Seeds) => Record<string, unknown>;
+  } = {},
+) {
   const fake = opts.fake ?? newFakeKit();
   const seeds = seed(fake);
   const { cookie } = await install(fake);
@@ -238,7 +329,9 @@ export function defaultMapping(s: Seeds): Record<string, unknown> {
       { sourceKey: K.checkboxes, optionId: OPT.swimming, tagId: s.tagSwimming },
       { sourceKey: K.checkboxes, optionId: OPT.skiing, tagId: s.tagSkiing },
     ],
-    hiddenRules: [{ sourceKey: K.hidden, equals: "newsletter", tagId: s.tagNewsletter }],
+    hiddenRules: [
+      { sourceKey: K.hidden, equals: "newsletter", tagId: s.tagNewsletter },
+    ],
     alwaysTagIds: [],
     sequenceId: s.sequence,
     formId: s.form,

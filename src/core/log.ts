@@ -23,20 +23,34 @@ export const LOG_KEYS = [
 ] as const;
 
 type LogKey = (typeof LOG_KEYS)[number];
-export type LogFields = Partial<Record<LogKey, string | number | boolean | null | undefined>>;
+export type LogFields = Partial<
+  Record<LogKey, string | number | boolean | null | undefined>
+>;
 
 const ALLOWED = new Set<string>(LOG_KEYS);
 const SAFE_VALUE = /^[A-Za-z0-9_.:\-/ ]{0,120}$/;
 
 /** Builds the log record. Exported for the redaction tests. */
-export function buildRecord(level: string, kind: string, fields: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = { ts: new Date(now()).toISOString(), level, kind };
+export function buildRecord(
+  level: string,
+  kind: string,
+  fields: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    ts: new Date(now()).toISOString(),
+    level,
+    kind,
+  };
   for (const [k, v] of Object.entries(fields)) {
     if (!ALLOWED.has(k) || k === "level" || k === "kind") continue;
     if (v === undefined) continue;
     if (typeof v === "number" || typeof v === "boolean" || v === null) {
       out[k] = v;
-    } else if (typeof v === "string" && SAFE_VALUE.test(v) && !v.includes("@")) {
+    } else if (
+      typeof v === "string" &&
+      SAFE_VALUE.test(v) &&
+      !v.includes("@")
+    ) {
       out[k] = v;
     } else {
       out[k] = "[redacted]";
@@ -55,6 +69,10 @@ export function setLogSink(fn: (line: string) => void): () => void {
   };
 }
 
-export function log(level: "info" | "warn" | "error", kind: string, fields: LogFields = {}): void {
+export function log(
+  level: "info" | "warn" | "error",
+  kind: string,
+  fields: LogFields = {},
+): void {
   sink(JSON.stringify(buildRecord(level, kind, fields)));
 }

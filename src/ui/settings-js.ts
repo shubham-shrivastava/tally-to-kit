@@ -59,7 +59,7 @@ export const SETTINGS_JS = String.raw`
       el("h2", { text: "Kit account" }),
       el("div", { text: (a.name || "Kit account") + " (id " + a.id + ")" }),
       el("div", { class: "muted", text: "Plan: " + (a.plan_type || "unknown") + (a.on_trial ? ", on trial until " + (a.trial_lapse_date || "?") : "") }),
-      el("div", { class: "muted", text: "Kit webhooks for deleted tags, fields and sequences: " + (a.kit_webhooks ? "on" : "off (checked when you save a mapping)") })
+      el("div", { class: "muted", text: "Kit webhooks for deleted tags, fields and sequences: " + (a.kit_webhooks ? "on" : "off (mappings are still checked when you save)") })
     ]);
     if (a.status !== "active") acct.appendChild(el("p", { class: "banner-bad", text: "Status: " + a.status + ". Submissions are kept and will be delivered after you " + (a.status === "plan_lapsed" ? "restore a Kit plan that includes apps." : "sign in with Kit again.") }));
     acct.appendChild(el("p", {}, [el("button", { class: "danger", text: "Disconnect from Kit", onclick: disconnect })]));
@@ -102,8 +102,7 @@ export const SETTINGS_JS = String.raw`
     ]));
     var editorHost = el("div");
     card.appendChild(el("div", { class: "row" }, [
-      el("button", { text: c.mapping ? "Edit mapping (v" + c.mapping.version + ")" : "Set up mapping", onclick: function () { openEditor(c, editorHost); } }),
-      el("button", { class: "secondary", text: "Remove form", onclick: function () { if (confirm("Stop accepting submissions for this form?")) api("DELETE", "/api/connections/" + c.id).then(load); } })
+      el("button", { text: c.mapping ? "Edit mapping (v" + c.mapping.version + ")" : "Set up mapping", onclick: function () { openEditor(c, editorHost); } })
     ]));
     card.appendChild(editorHost);
     return card;
@@ -122,7 +121,7 @@ export const SETTINGS_JS = String.raw`
   }
 
   function buildEditor(c, fields, res) {
-    var m = c.mapping || { emailFieldKey: "", firstNameFieldKey: null, fields: [], optionTags: [], hiddenRules: [], alwaysTagIds: [], sequenceId: null, formId: null, consentFieldKey: null, optIn: "active" };
+    var m = c.mapping || { emailFieldKey: "", firstNameFieldKey: null, fields: [], optionTags: [], hiddenRules: [], alwaysTagIds: [], sequenceId: null, formId: null, consentFieldKey: null };
     var form = el("div");
     var fieldOpts = fields.filter(function (f) { return f.supported; }).map(function (f) { return { value: f.key, label: f.label + " (" + f.type + ")" }; });
     var tagOpts = res.tags.map(function (t) { return { value: t.id, label: t.name }; });
@@ -171,11 +170,9 @@ export const SETTINGS_JS = String.raw`
     var alwaysSel = select(tagOpts, m.alwaysTagIds[0], "(no tag)");
     var seqSel = select(res.sequences.map(function (s) { return { value: s.id, label: s.name + (s.active === false ? " (inactive)" : "") }; }), m.sequenceId);
     var formSel = select(res.forms.filter(function (f) { return !f.archived; }).map(function (f) { return { value: f.id, label: f.name }; }), m.formId);
-    var optInSel = select([{ value: "active", label: "Add as active subscribers" }, { value: "double_opt_in_form", label: "Double opt-in through the Kit form" }], m.optIn, "(choose)");
     form.appendChild(el("div", { class: "row" }, [el("label", { text: "Always add tag" }), alwaysSel]));
     form.appendChild(el("div", { class: "row" }, [el("label", { text: "Add to sequence" }), seqSel]));
     form.appendChild(el("div", { class: "row" }, [el("label", { text: "Add to Kit form" }), formSel]));
-    form.appendChild(el("div", { class: "row" }, [el("label", { text: "Opt-in" }), optInSel]));
 
     var msg = el("p", { class: "muted" });
     form.appendChild(el("div", { class: "row" }, [el("button", { text: "Save mapping", onclick: save }), msg]));
@@ -192,8 +189,7 @@ export const SETTINGS_JS = String.raw`
         hiddenRules: hiddenRows.filter(function (x) { return x.sel.value && x.val.value; }).map(function (x) { return { sourceKey: x.key, equals: x.val.value, tagId: Number(x.sel.value) }; }),
         alwaysTagIds: alwaysSel.value ? [Number(alwaysSel.value)] : [],
         sequenceId: num(seqSel.value),
-        formId: num(formSel.value),
-        optIn: optInSel.value || "active"
+        formId: num(formSel.value)
       };
       msg.textContent = "Checking against your Kit account...";
       api("PUT", "/api/connections/" + c.id + "/mapping", body).then(function (r) {
@@ -212,7 +208,7 @@ export const SETTINGS_JS = String.raw`
   }
 
   function retryRow(connectionId, submissionId) {
-    api("POST", "/api/inbox/" + encodeURIComponent(connectionId) + "/" + encodeURIComponent(submissionId) + "/retry").then(load);
+    api("POST", "/api/connections/" + encodeURIComponent(connectionId) + "/inbox/" + encodeURIComponent(submissionId) + "/retry").then(load);
   }
 
   function disconnect() {
